@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T16:31:26.895Z",
+  "generatedAt": "2026-12-04T17:01:30.141Z",
   "target": "ps3-rsx-spu",
   "pipelines": [
     {
@@ -61,7 +61,8 @@
         }
       ],
       "vpPakKey": "shaders/triangle.vpo",
-      "fpPakKey": "shaders/triangle.fpo"
+      "fpPakKey": "shaders/triangle.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "caustics",
@@ -155,7 +156,8 @@
         }
       ],
       "vpPakKey": "shaders/caustics.vpo",
-      "fpPakKey": "shaders/caustics.fpo"
+      "fpPakKey": "shaders/caustics.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "centrifuge",
@@ -248,15 +250,16 @@
         }
       ],
       "vpPakKey": "shaders/centrifuge.vpo",
-      "fpPakKey": "shaders/centrifuge.fpo"
+      "fpPakKey": "shaders/centrifuge.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "raymarching",
       "exampleId": "raymarching",
       "vpBytes": 592,
-      "fpBytes": 15520,
+      "fpBytes": 15568,
       "vpInstr": 22,
-      "fpInstr": 649,
+      "fpInstr": 651,
       "vpRegs": 5,
       "fpRegs": 26,
       "vpUniformSlots": 0,
@@ -333,7 +336,8 @@
         }
       ],
       "vpPakKey": "shaders/raymarching.vpo",
-      "fpPakKey": "shaders/raymarching.fpo"
+      "fpPakKey": "shaders/raymarching.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "vaporrave_circles",
@@ -402,7 +406,8 @@
         }
       ],
       "vpPakKey": "shaders/vaporrave_circles.vpo",
-      "fpPakKey": "shaders/vaporrave_circles.fpo"
+      "fpPakKey": "shaders/vaporrave_circles.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "vaporrave_grid",
@@ -471,7 +476,8 @@
         }
       ],
       "vpPakKey": "shaders/vaporrave_grid.vpo",
-      "fpPakKey": "shaders/vaporrave_grid.fpo"
+      "fpPakKey": "shaders/vaporrave_grid.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "boids",
@@ -551,7 +557,8 @@
         }
       ],
       "vpPakKey": "shaders/boids.vpo",
-      "fpPakKey": "shaders/boids.fpo"
+      "fpPakKey": "shaders/boids.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "gameoflife",
@@ -650,15 +657,16 @@
         }
       ],
       "vpPakKey": "shaders/gameoflife.vpo",
-      "fpPakKey": "shaders/gameoflife.fpo"
+      "fpPakKey": "shaders/gameoflife.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "jelly",
       "exampleId": "jelly",
       "vpBytes": 592,
-      "fpBytes": 17328,
+      "fpBytes": 17408,
       "vpInstr": 22,
-      "fpInstr": 663,
+      "fpInstr": 667,
       "vpRegs": 5,
       "fpRegs": 28,
       "vpUniformSlots": 0,
@@ -751,7 +759,8 @@
         }
       ],
       "vpPakKey": "shaders/jelly.vpo",
-      "fpPakKey": "shaders/jelly.fpo"
+      "fpPakKey": "shaders/jelly.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "clouds",
@@ -844,7 +853,8 @@
         }
       ],
       "vpPakKey": "shaders/clouds.vpo",
-      "fpPakKey": "shaders/clouds.fpo"
+      "fpPakKey": "shaders/clouds.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "slime",
@@ -911,7 +921,8 @@
         }
       ],
       "vpPakKey": "shaders/slime.vpo",
-      "fpPakKey": "shaders/slime.fpo"
+      "fpPakKey": "shaders/slime.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "phong",
@@ -1012,7 +1023,8 @@
         }
       ],
       "vpPakKey": "shaders/phong.vpo",
-      "fpPakKey": "shaders/phong.fpo"
+      "fpPakKey": "shaders/phong.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "perlin",
@@ -1105,7 +1117,8 @@
         }
       ],
       "vpPakKey": "shaders/perlin.vpo",
-      "fpPakKey": "shaders/perlin.fpo"
+      "fpPakKey": "shaders/perlin.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "gradient_tiles",
@@ -1190,7 +1203,8 @@
         }
       ],
       "vpPakKey": "shaders/gradient_tiles.vpo",
-      "fpPakKey": "shaders/gradient_tiles.fpo"
+      "fpPakKey": "shaders/gradient_tiles.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "oklab",
@@ -1267,15 +1281,16 @@
         }
       ],
       "vpPakKey": "shaders/oklab.vpo",
-      "fpPakKey": "shaders/oklab.fpo"
+      "fpPakKey": "shaders/oklab.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "disco",
       "exampleId": "disco",
       "vpBytes": 592,
-      "fpBytes": 8208,
+      "fpBytes": 8368,
       "vpInstr": 22,
-      "fpInstr": 325,
+      "fpInstr": 333,
       "vpRegs": 6,
       "fpRegs": 17,
       "vpUniformSlots": 0,
@@ -1360,7 +1375,8 @@
         }
       ],
       "vpPakKey": "shaders/disco.vpo",
-      "fpPakKey": "shaders/disco.fpo"
+      "fpPakKey": "shaders/disco.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "stencil",
@@ -1451,7 +1467,8 @@
         }
       ],
       "vpPakKey": "shaders/stencil.vpo",
-      "fpPakKey": "shaders/stencil.fpo"
+      "fpPakKey": "shaders/stencil.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "two_boxes",
@@ -1554,7 +1571,8 @@
         }
       ],
       "vpPakKey": "shaders/two_boxes.vpo",
-      "fpPakKey": "shaders/two_boxes.fpo"
+      "fpPakKey": "shaders/two_boxes.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "cubemap_skybox",
@@ -1661,7 +1679,8 @@
         }
       ],
       "vpPakKey": "shaders/cubemap_skybox.vpo",
-      "fpPakKey": "shaders/cubemap_skybox.fpo"
+      "fpPakKey": "shaders/cubemap_skybox.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "cubemap_mesh",
@@ -1780,7 +1799,8 @@
         }
       ],
       "vpPakKey": "shaders/cubemap_mesh.vpo",
-      "fpPakKey": "shaders/cubemap_mesh.fpo"
+      "fpPakKey": "shaders/cubemap_mesh.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "shadow_depth",
@@ -1907,7 +1927,8 @@
         }
       ],
       "vpPakKey": "shaders/shadow_depth.vpo",
-      "fpPakKey": "shaders/shadow_depth.fpo"
+      "fpPakKey": "shaders/shadow_depth.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "shadow_main",
@@ -2034,7 +2055,8 @@
         }
       ],
       "vpPakKey": "shaders/shadow_main.vpo",
-      "fpPakKey": "shaders/shadow_main.fpo"
+      "fpPakKey": "shaders/shadow_main.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "box_raytracing",
@@ -2133,7 +2155,8 @@
         }
       ],
       "vpPakKey": "shaders/box_raytracing.vpo",
-      "fpPakKey": "shaders/box_raytracing.fpo"
+      "fpPakKey": "shaders/box_raytracing.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "triplanar_mapping",
@@ -2265,7 +2288,8 @@
         }
       ],
       "vpPakKey": "shaders/triplanar_mapping.vpo",
-      "fpPakKey": "shaders/triplanar_mapping.fpo"
+      "fpPakKey": "shaders/triplanar_mapping.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "blur_scene",
@@ -2361,7 +2385,8 @@
         }
       ],
       "vpPakKey": "shaders/blur_scene.vpo",
-      "fpPakKey": "shaders/blur_scene.fpo"
+      "fpPakKey": "shaders/blur_scene.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "blur_horiz",
@@ -2457,7 +2482,8 @@
         }
       ],
       "vpPakKey": "shaders/blur_horiz.vpo",
-      "fpPakKey": "shaders/blur_horiz.fpo"
+      "fpPakKey": "shaders/blur_horiz.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "blur_composite",
@@ -2553,7 +2579,8 @@
         }
       ],
       "vpPakKey": "shaders/blur_composite.vpo",
-      "fpPakKey": "shaders/blur_composite.fpo"
+      "fpPakKey": "shaders/blur_composite.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "matmul",
@@ -2630,7 +2657,8 @@
         }
       ],
       "vpPakKey": "shaders/matmul.vpo",
-      "fpPakKey": "shaders/matmul.fpo"
+      "fpPakKey": "shaders/matmul.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "gravity",
@@ -2672,7 +2700,8 @@
         }
       ],
       "vpPakKey": "shaders/gravity.vpo",
-      "fpPakKey": "shaders/gravity.fpo"
+      "fpPakKey": "shaders/gravity.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "confetti",
@@ -2714,7 +2743,8 @@
         }
       ],
       "vpPakKey": "shaders/confetti.vpo",
-      "fpPakKey": "shaders/confetti.fpo"
+      "fpPakKey": "shaders/confetti.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "fluid",
@@ -2781,7 +2811,8 @@
         }
       ],
       "vpPakKey": "shaders/fluid.vpo",
-      "fpPakKey": "shaders/fluid.fpo"
+      "fpPakKey": "shaders/fluid.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "fluid_atomics",
@@ -2880,7 +2911,8 @@
         }
       ],
       "vpPakKey": "shaders/fluid_atomics.vpo",
-      "fpPakKey": "shaders/fluid_atomics.fpo"
+      "fpPakKey": "shaders/fluid_atomics.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "sort",
@@ -2947,7 +2979,8 @@
         }
       ],
       "vpPakKey": "shaders/sort.vpo",
-      "fpPakKey": "shaders/sort.fpo"
+      "fpPakKey": "shaders/sort.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "slime_3d",
@@ -3046,7 +3079,8 @@
         }
       ],
       "vpPakKey": "shaders/slime_3d.vpo",
-      "fpPakKey": "shaders/slime_3d.fpo"
+      "fpPakKey": "shaders/slime_3d.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "mesh_skinning",
@@ -3165,7 +3199,8 @@
         }
       ],
       "vpPakKey": "shaders/mesh_skinning.vpo",
-      "fpPakKey": "shaders/mesh_skinning.fpo"
+      "fpPakKey": "shaders/mesh_skinning.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "point_shadow_depth",
@@ -3292,7 +3327,8 @@
         }
       ],
       "vpPakKey": "shaders/point_shadow_depth.vpo",
-      "fpPakKey": "shaders/point_shadow_depth.fpo"
+      "fpPakKey": "shaders/point_shadow_depth.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "point_shadow_main",
@@ -3419,7 +3455,8 @@
         }
       ],
       "vpPakKey": "shaders/point_shadow_main.vpo",
-      "fpPakKey": "shaders/point_shadow_main.fpo"
+      "fpPakKey": "shaders/point_shadow_main.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "rc_scene",
@@ -3515,7 +3552,8 @@
         }
       ],
       "vpPakKey": "shaders/rc_scene.vpo",
-      "fpPakKey": "shaders/rc_scene.fpo"
+      "fpPakKey": "shaders/rc_scene.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "rc_cascade_hi",
@@ -3611,7 +3649,8 @@
         }
       ],
       "vpPakKey": "shaders/rc_cascade_hi.vpo",
-      "fpPakKey": "shaders/rc_cascade_hi.fpo"
+      "fpPakKey": "shaders/rc_cascade_hi.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "rc_cascade_lo",
@@ -3707,7 +3746,8 @@
         }
       ],
       "vpPakKey": "shaders/rc_cascade_lo.vpo",
-      "fpPakKey": "shaders/rc_cascade_lo.fpo"
+      "fpPakKey": "shaders/rc_cascade_lo.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "rc_display",
@@ -3803,7 +3843,8 @@
         }
       ],
       "vpPakKey": "shaders/rc_display.vpo",
-      "fpPakKey": "shaders/rc_display.fpo"
+      "fpPakKey": "shaders/rc_display.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "jfa_seed",
@@ -3907,7 +3948,8 @@
         }
       ],
       "vpPakKey": "shaders/jfa_seed.vpo",
-      "fpPakKey": "shaders/jfa_seed.fpo"
+      "fpPakKey": "shaders/jfa_seed.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "jfa_step",
@@ -4006,7 +4048,8 @@
         }
       ],
       "vpPakKey": "shaders/jfa_step.vpo",
-      "fpPakKey": "shaders/jfa_step.fpo"
+      "fpPakKey": "shaders/jfa_step.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "jfa_display",
@@ -4105,7 +4148,8 @@
         }
       ],
       "vpPakKey": "shaders/jfa_display.vpo",
-      "fpPakKey": "shaders/jfa_display.fpo"
+      "fpPakKey": "shaders/jfa_display.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "glass_bg",
@@ -4252,7 +4296,8 @@
         }
       ],
       "vpPakKey": "shaders/glass_bg.vpo",
-      "fpPakKey": "shaders/glass_bg.fpo"
+      "fpPakKey": "shaders/glass_bg.fpo",
+      "fpAssembler": "cgcomp"
     },
     {
       "id": "glass_lens",
@@ -4399,7 +4444,204 @@
         }
       ],
       "vpPakKey": "shaders/glass_lens.vpo",
-      "fpPakKey": "shaders/glass_lens.fpo"
+      "fpPakKey": "shaders/glass_lens.fpo",
+      "fpAssembler": "cgcomp"
+    },
+    {
+      "id": "jelly_switch",
+      "exampleId": "jelly-switch",
+      "vpBytes": 592,
+      "fpBytes": 54384,
+      "vpInstr": 22,
+      "fpInstr": 2184,
+      "vpRegs": 5,
+      "fpRegs": 29,
+      "vpUniformSlots": 0,
+      "fpUniformSlots": 3,
+      "vpHasLoops": false,
+      "fpHasLoops": true,
+      "vpUniforms": [],
+      "fpUniforms": [
+        {
+          "uniform": "u",
+          "field": "aspect",
+          "type": "f32",
+          "slot": 0,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "progress",
+          "type": "f32",
+          "slot": 0,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "squashX",
+          "type": "f32",
+          "slot": 0,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "squashZ",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "wiggleX",
+          "type": "f32",
+          "slot": 1,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camYaw",
+          "type": "f32",
+          "slot": 1,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camPitch",
+          "type": "f32",
+          "slot": 1,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "time",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "jellyColor",
+          "type": "vec4f",
+          "slot": 2,
+          "comp": 0,
+          "floats": 4
+        }
+      ],
+      "textures": [],
+      "attributes": [
+        {
+          "name": "vid",
+          "location": 0,
+          "vreg": 0,
+          "type": "u32",
+          "builtin": "vertex_index"
+        }
+      ],
+      "vpPakKey": "shaders/jelly_switch.vpo",
+      "fpPakKey": "shaders/jelly_switch.fpo",
+      "fpAssembler": "native-nv40"
+    },
+    {
+      "id": "global_illum",
+      "exampleId": "global-illumination",
+      "vpBytes": 592,
+      "fpBytes": 37040,
+      "vpInstr": 22,
+      "fpInstr": 1584,
+      "vpRegs": 5,
+      "fpRegs": 31,
+      "vpUniformSlots": 0,
+      "fpUniformSlots": 2,
+      "vpHasLoops": false,
+      "fpHasLoops": true,
+      "vpUniforms": [],
+      "fpUniforms": [
+        {
+          "uniform": "u",
+          "field": "aspect",
+          "type": "f32",
+          "slot": 0,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camYaw",
+          "type": "f32",
+          "slot": 0,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camPitch",
+          "type": "f32",
+          "slot": 0,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "lightX",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "giEnabled",
+          "type": "f32",
+          "slot": 1,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "mirrorSphere",
+          "type": "f32",
+          "slot": 1,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "time",
+          "type": "f32",
+          "slot": 1,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "pad0",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [],
+      "attributes": [
+        {
+          "name": "vid",
+          "location": 0,
+          "vreg": 0,
+          "type": "u32",
+          "builtin": "vertex_index"
+        }
+      ],
+      "vpPakKey": "shaders/global_illum.vpo",
+      "fpPakKey": "shaders/global_illum.fpo",
+      "fpAssembler": "native-nv40"
     }
   ],
   "computes": [

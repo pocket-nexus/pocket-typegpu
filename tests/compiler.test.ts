@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
+  assembleNv40FpToFpo,
   auditShaderForTarget,
   compileResolvedWgsl,
   compileTgslModule,
@@ -17,8 +18,8 @@ import { EXAMPLE_CATALOG } from '../examples/catalog.ts';
 const ROOT = resolve(import.meta.dir, '..');
 
 describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compiler', () => {
-  test('transpiles and compiles all 34 official TypeGPU examples cleanly', () => {
-    expect(EXAMPLE_CATALOG.length).toBe(34);
+  test('transpiles and compiles all 36 official TypeGPU examples cleanly', () => {
+    expect(EXAMPLE_CATALOG.length).toBe(36);
 
     for (const ex of EXAMPLE_CATALOG) {
       for (const rp of ex.renderPipelines) {
@@ -46,8 +47,10 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
         expect(fp.maxRegisterUsed).toBeLessThanOrEqual(32);
         // Never emit invalid SUBC opcode (cgcomp silently drops SUBC!)
         expect(fp.asm).not.toContain('SUBC ');
-        // Keep FP instruction count safely below cgcomp's 1024-instruction table cap
-        expect(fp.instructionCount).toBeLessThan(1024);
+        // Native NV40 FP2.0 assembler unlocks RSX's true 4,096-qword ceiling!
+        const assembled = assembleNv40FpToFpo(fp.asm);
+        expect(assembled.numInsn).toBeLessThanOrEqual(4096);
+        expect(assembled.numRegs).toBeLessThanOrEqual(32);
       }
 
       for (const ck of ex.computeKernels) {
@@ -917,6 +920,52 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
       ]);
     } finally {
       globalThis.__tgpu = prevBridge;
+    }
+  });
+
+  test('peephole Pass 5c never renames across partial register writes (normal gradient regression)', () => {
+    const raw = [
+      'MIN R11, R15.xxxx, R12.xxxx;',
+      'MOV R10, R11;',
+      'ADD R13, R16.xxxx, -R10.xxxx;',
+      'MOV R11.x, R13.x;',
+      'ADD R13, R17.xxxx, -R10.xxxx;',
+      'MOV R11.y, R13.x;',
+      'ADD R13, R18.xxxx, -R10.xxxx;',
+      'MOV R11.z, R13.x;',
+      'DP3 R13.x, R11, R11;',
+      'RSQ R14.x, R13.x;',
+      'MUL R9, R11, R14.xxxx;',
+      'MOV o[COLR], R9;',
+    ];
+    const opt = optimizeNv40Instructions(raw, 'fragment');
+    const joined = opt.join('\n');
+    // Must preserve all 3 partial writes into R11 and normalize R11 (NOT R10!)
+    expect(joined).toContain('DP3 R13.x, R11, R11;');
+    expect(joined).toContain('MUL o[COLR], R11, R14.xxxx;');
+    expect(joined).toContain('R11.x');
+    expect(joined).toContain('R11.y');
+    expect(joined).toContain('R11.z');
+  });
+
+  test('M2.7 >1024i flagships (jelly-switch & global-illumination) compile with HW LOOPs & native NV40 FP2.0', () => {
+    for (const id of ['jelly-switch', 'global-illumination']) {
+      const entry = EXAMPLE_CATALOG.find((e) => e.id === id)!;
+      expect(entry).toBeDefined();
+      expect(entry.description.length).toBeLessThanOrEqual(64);
+      const rp = entry.renderPipelines[0]!;
+      const src = readFileSync(join(ROOT, rp.shaderFile), 'utf8');
+      const stages = transpileTgslToWgsl(src, {});
+      const fp = compileWgslToNv40(parseWgsl(stages.fragmentWgsl!), 'fragment', {
+        maxLoopSteps: rp.maxLoopSteps,
+      });
+      expect(fp.hasLoops).toBe(true);
+      expect(fp.instructionCount).toBeGreaterThan(1050);
+      expect(fp.asm).toContain('LOOP c[');
+      expect(fp.asm).not.toContain('SUBC ');
+      const fpo = assembleNv40FpToFpo(fp.asm);
+      expect(fpo.numInsn).toBeGreaterThan(1050);
+      expect(fpo.numInsn).toBeLessThanOrEqual(4096);
     }
   });
 });

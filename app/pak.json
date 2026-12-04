@@ -366,5 +366,21 @@
   {
     "key": "shaders/glass_lens.fpo",
     "file": "../generated/shaders/glass_lens.fpo"
+  },
+  {
+    "key": "shaders/jelly_switch.vpo",
+    "file": "../generated/shaders/jelly_switch.vpo"
+  },
+  {
+    "key": "shaders/jelly_switch.fpo",
+    "file": "../generated/shaders/jelly_switch.fpo"
+  },
+  {
+    "key": "shaders/global_illum.vpo",
+    "file": "../generated/shaders/global_illum.vpo"
+  },
+  {
+    "key": "shaders/global_illum.fpo",
+    "file": "../generated/shaders/global_illum.fpo"
   }
 ]

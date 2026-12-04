@@ -8,6 +8,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
+  assembleNv40FpToFpo,
   auditShaderForTarget,
   compileWgslToNv40,
   compileWgslToSpu,
@@ -46,6 +47,7 @@ interface CompiledPipelineMeta {
   attributes: Nv40CompileResult['attributes'];
   vpPakKey: string;
   fpPakKey: string;
+  fpAssembler: 'native-nv40' | 'cgcomp';
 }
 
 interface CompiledComputeMeta {
@@ -62,7 +64,9 @@ interface CompiledComputeMeta {
   dispatcherFn: string;
 }
 
-async function runCompile() {
+const NATIVE_FP_THRESHOLD = 900;
+
+async function runCompile(forceNativeFp = false) {
   mkdirSync(WGSL_DIR, { recursive: true });
   mkdirSync(SHADER_DIR, { recursive: true });
   mkdirSync(SPU_DIR, { recursive: true });
@@ -72,6 +76,7 @@ async function runCompile() {
   const cgCommands: string[] = [];
   const spuKernelChunks: string[] = [];
   const spuKernelNames: string[] = [];
+  let nativeFpCount = 0;
 
   console.log("[pocket-typegpu] Transpiling 'use gpu' TypeScript -> WGSL -> RSX NV40 + Cell 6xSPU...\n");
 
@@ -105,13 +110,23 @@ async function runCompile() {
       cgCommands.push(
         `echo "  cgcomp -v ${rp.id}.vp" && cgcomp -a -v /work/generated/shaders/${rp.id}.vp /work/generated/shaders/${rp.id}.vpo`,
       );
-      cgCommands.push(
-        `echo "  cgcomp -f ${rp.id}.fp" && cgcomp -a -f /work/generated/shaders/${rp.id}.fp /work/generated/shaders/${rp.id}.fpo`,
-      );
+
+      const useNativeFp = forceNativeFp || fpRes.instructionCount > NATIVE_FP_THRESHOLD;
+      let fpAssembler: 'native-nv40' | 'cgcomp' = 'cgcomp';
+      if (useNativeFp) {
+        const assembled = assembleNv40FpToFpo(fpRes.asm);
+        writeFileSync(join(SHADER_DIR, `${rp.id}.fpo`), assembled.fpo);
+        fpAssembler = 'native-nv40';
+        nativeFpCount++;
+      } else {
+        cgCommands.push(
+          `echo "  cgcomp -f ${rp.id}.fp" && cgcomp -a -f /work/generated/shaders/${rp.id}.fp /work/generated/shaders/${rp.id}.fpo`,
+        );
+      }
 
       console.log(
         `  [TGSL->NV40] ${rp.id.padEnd(18)} VP: ${String(vpRes.instructionCount).padStart(3)}i/${String(vpRes.maxRegisterUsed).padStart(2)}r | ` +
-        `FP: ${String(fpRes.instructionCount).padStart(3)}i/${String(fpRes.maxRegisterUsed).padStart(2)}r (${fpRes.uniformSlotsUsed}u, ${fpRes.constSlotsUsed}k${fpRes.hasLoops ? ', HW LOOP' : ''})`,
+        `FP: ${String(fpRes.instructionCount).padStart(4)}i/${String(fpRes.maxRegisterUsed).padStart(2)}r (${fpRes.uniformSlotsUsed}u, ${fpRes.constSlotsUsed}k${fpRes.hasLoops ? ', HW LOOP' : ''}${useNativeFp ? ', NATIVE-NV40' : ''})`,
       );
 
       pipelines.push({
@@ -133,6 +148,7 @@ async function runCompile() {
         attributes: vpRes.attributes,
         vpPakKey: `shaders/${rp.id}.vpo`,
         fpPakKey: `shaders/${rp.id}.fpo`,
+        fpAssembler,
       });
     }
 
@@ -210,7 +226,10 @@ async function runCompile() {
     ].join('\n'),
   );
 
-  console.log(`\n[pocket-typegpu] Assembling ${pipelines.length * 2} NV40 microcode binaries via ${PS3_IMAGE} (cgcomp -a)...`);
+  console.log(
+    `\n[pocket-typegpu] Assembling ${cgCommands.length} NV40 microcode binaries via ${PS3_IMAGE} (cgcomp -a)` +
+    (nativeFpCount > 0 ? ` + ${nativeFpCount} native TypeScript NV40 FP2.0 (.fpo) binaries...` : '...'),
+  );
   const script = ['set -euo pipefail', ...cgCommands].join('\n');
   const proc = Bun.spawn(
     ['docker', 'run', '--rm', '-v', `${ROOT}:/work`, PS3_IMAGE, 'sh', '-c', script],
@@ -247,8 +266,9 @@ async function runCompile() {
 
   console.log('\n[pocket-typegpu] Build Summary:');
   for (const p of pipelines) {
+    const asmTag = p.fpAssembler === 'native-nv40' ? ' [NAT4K]' : '';
     console.log(
-      `  ✓ ${p.id.padEnd(18)} .vpo=${String(p.vpBytes).padStart(4)} B (${String(p.vpInstr).padStart(2)}i)  .fpo=${String(p.fpBytes).padStart(5)} B (${String(p.fpInstr).padStart(3)}i, ${String(p.fpRegs).padStart(2)}r)`,
+      `  ✓ ${p.id.padEnd(18)} .vpo=${String(p.vpBytes).padStart(4)} B (${String(p.vpInstr).padStart(2)}i)  .fpo=${String(p.fpBytes).padStart(5)} B (${String(p.fpInstr).padStart(4)}i, ${String(p.fpRegs).padStart(2)}r)${asmTag}`,
     );
   }
   console.log(`  ✓ ${computes.length} Cell 6xSPU compute kernels emitted -> generated/spu/tgpu_generated_kernels.h`);
@@ -274,8 +294,9 @@ function runAudit() {
 }
 
 const cmd = process.argv[2] ?? 'compile';
+const forceNativeFp = process.argv.includes('--native-fp');
 if (cmd === 'compile') {
-  await runCompile();
+  await runCompile(forceNativeFp);
 } else if (cmd === 'audit') {
   runAudit();
 } else {

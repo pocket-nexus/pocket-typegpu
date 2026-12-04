@@ -4234,6 +4234,182 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // =========================================================================
+  // 35. rendering/jelly-switch (Native >1024i FP2.0 Flagship 3D Jelly Toggle)
+  // =========================================================================
+  const jellySwitchPipe = root.createRenderPipeline('jelly_switch');
+  const jellySwitchU = root.createUniform({
+    aspect: ASPECT,
+    progress: 1.0,
+    squashX: 0.0,
+    squashZ: 0.0,
+    wiggleX: 0.0,
+    camYaw: 0.34,
+    camPitch: 0.14,
+    time: 0.0,
+    jellyColor: d.vec4f(0.14, 0.88, 0.56, 1.0),
+  });
+
+  const jsFlavors = [
+    { name: 'Emerald', col: d.vec4f(0.14, 0.88, 0.56, 1.0) },
+    { name: 'Coral', col: d.vec4f(1.0, 0.38, 0.22, 1.0) },
+    { name: 'Amethyst', col: d.vec4f(0.68, 0.32, 1.0, 1.0) },
+  ];
+  let jsFlavorIdx = 0;
+  let jsToggled = true;
+  let jsProgress = 1.0;
+  let jsVel = 0.0;
+  let jsSquashX = 0.0;
+  let jsSquashXVel = 0.0;
+  let jsSquashZ = 0.0;
+  let jsSquashZVel = 0.0;
+  let jsWiggle = 0.0;
+  let jsWiggleVel = 0.0;
+  let jsCamYaw = 0.34;
+  let jsCamPitch = 0.14;
+  let jsTime = 0.0;
+
+  const jellySwitchExample: RunningExample = {
+    id: 'jelly-switch',
+    shortName: '35 Switch',
+    title: 'Jelly Switch (rendering/jelly-switch)',
+    officialPath: 'rendering/jelly-switch',
+    pipelineBadge: 'RSX NAT4K JELLY',
+    description: 'Native >1024i FP2.0 SDF jelly switch, Snell refraction & AO',
+    defaultScale: '360p',
+    usesSpu: false,
+    getPipelineInfo: () => jellySwitchPipe.info,
+    getStatusLine: () =>
+      `Switch ${jsToggled ? 'ON' : 'OFF'} | ${jsFlavors[jsFlavorIdx]!.name} | NAT4K ${jellySwitchPipe.info.fpInstr}i`,
+    getControlsHint: '[X] Flip Switch  [L-Stick] Orbit  [SQR] Flavor',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.033);
+      jsTime = (jsTime + dt) % 1000;
+      if (inp.pressed.cross) {
+        jsToggled = !jsToggled;
+        // Anticipation squash impulse matching official SwitchBehavior
+        jsSquashXVel -= 2.2;
+        jsSquashZVel += 1.4;
+      }
+      if (inp.pressed.square) jsFlavorIdx = (jsFlavorIdx + 1) % jsFlavors.length;
+      jsCamYaw = Math.max(-1.1, Math.min(1.1, jsCamYaw + inp.lx * dt * 1.4));
+      jsCamPitch = Math.max(-0.35, Math.min(0.65, jsCamPitch - inp.ly * dt * 1.0));
+
+      // Official TypeGPU spring-physics toggle integration (substepped for stability)
+      const subSteps = 3;
+      const h = dt / subSteps;
+      for (let s = 0; s < subSteps; s++) {
+        let acc = 0;
+        if (jsToggled && jsProgress < 1.0) acc = 95.0;
+        else if (!jsToggled && jsProgress > 0.0) acc = -95.0;
+        jsVel += acc * h;
+        if (jsProgress > 0.0 && jsProgress < 1.0) {
+          jsWiggleVel = jsVel * 0.55;
+        }
+        jsProgress += jsVel * h;
+        if (jsProgress > 1.0) {
+          jsProgress = 1.0;
+          jsVel = 0.0;
+          jsSquashXVel = -3.8;
+          jsSquashZVel = 3.2;
+          jsWiggleVel = -6.5;
+        } else if (jsProgress < 0.0) {
+          jsProgress = 0.0;
+          jsVel = 0.0;
+          jsSquashXVel = -3.8;
+          jsSquashZVel = 3.2;
+          jsWiggleVel = 6.5;
+        }
+
+        // Damped harmonic springs for squashX, squashZ & wiggleX
+        jsSquashXVel += (-420.0 * jsSquashX - 11.0 * jsSquashXVel) * h;
+        jsSquashX = Math.max(-0.32, Math.min(0.32, jsSquashX + jsSquashXVel * h));
+        jsSquashZVel += (-380.0 * jsSquashZ - 12.0 * jsSquashZVel) * h;
+        jsSquashZ = Math.max(-0.32, Math.min(0.32, jsSquashZ + jsSquashZVel * h));
+        jsWiggleVel += (-460.0 * jsWiggle - 16.0 * jsWiggleVel) * h;
+        jsWiggle = Math.max(-0.45, Math.min(0.45, jsWiggle + jsWiggleVel * h));
+      }
+
+      jellySwitchU.patch({
+        aspect: ASPECT,
+        progress: jsProgress,
+        squashX: jsSquashX,
+        squashZ: jsSquashZ,
+        wiggleX: jsWiggle,
+        camYaw: jsCamYaw,
+        camPitch: jsCamPitch,
+        time: jsTime,
+        jellyColor: jsFlavors[jsFlavorIdx]!.col,
+      });
+
+      root.beginFrame([0.85, 0.88, 0.94, 1.0]);
+      jellySwitchPipe.withUniforms({ fp: jellySwitchU }).draw(3);
+      root.endFrame();
+    },
+  };
+
+  // =========================================================================
+  // 36. rendering/global-illumination (Native >1024i FP2.0 Cornell Box GI)
+  // =========================================================================
+  const giPipe = root.createRenderPipeline('global_illum');
+  const giU = root.createUniform({
+    aspect: ASPECT,
+    camYaw: 0.06,
+    camPitch: 0.02,
+    lightX: 0.0,
+    giEnabled: 1.0,
+    mirrorSphere: 0.0,
+    time: 0.0,
+    pad0: 0.0,
+  });
+
+  let giCamYaw = 0.06;
+  let giCamPitch = 0.02;
+  let giLightX = 0.0;
+  let giEnabled = true;
+  let giMirrorSphere = false;
+  let giTime = 0.0;
+
+  const globalIlluminationExample: RunningExample = {
+    id: 'global-illumination',
+    shortName: '36 CornellGI',
+    title: 'Cornell Box GI (rendering/global-illumination)',
+    officialPath: 'rendering/global-illumination',
+    pipelineBadge: 'RSX NAT4K GI',
+    description: 'Native >1024i FP2.0 Cornell Box soft shadows & color-bleed GI',
+    defaultScale: '360p',
+    usesSpu: false,
+    getPipelineInfo: () => giPipe.info,
+    getStatusLine: () =>
+      `GI: ${giEnabled ? 'MULTI-BOUNCE' : 'DIRECT ONLY'} | Sphere: ${giMirrorSphere ? 'MIRROR' : 'MATTE'}`,
+    getControlsHint: '[L-Stick] Orbit  [D-Pad] Light  [X] GI  [SQR] Sphere',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.04);
+      giTime = (giTime + dt) % 1000;
+      if (inp.pressed.cross) giEnabled = !giEnabled;
+      if (inp.pressed.square) giMirrorSphere = !giMirrorSphere;
+      if (inp.held.left) giLightX = Math.max(-0.56, giLightX - dt * 0.75);
+      if (inp.held.right) giLightX = Math.min(0.56, giLightX + dt * 0.75);
+      giCamYaw = Math.max(-0.48, Math.min(0.48, giCamYaw + inp.lx * dt * 1.0));
+      giCamPitch = Math.max(-0.34, Math.min(0.36, giCamPitch - inp.ly * dt * 0.85));
+
+      giU.patch({
+        aspect: ASPECT,
+        camYaw: giCamYaw,
+        camPitch: giCamPitch,
+        lightX: giLightX,
+        giEnabled: giEnabled ? 1.0 : 0.0,
+        mirrorSphere: giMirrorSphere ? 1.0 : 0.0,
+        time: giTime,
+        pad0: 0.0,
+      });
+
+      root.beginFrame([0.02, 0.022, 0.03, 1.0]);
+      giPipe.withUniforms({ fp: giU }).draw(3);
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -4269,5 +4445,7 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     radianceCascadesExample,
     jumpFloodVoronoiExample,
     liquidGlassExample,
+    jellySwitchExample,
+    globalIlluminationExample,
   ];
 }

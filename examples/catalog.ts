@@ -743,4 +743,48 @@ export const EXAMPLE_CATALOG: ExampleCatalogEntry[] = [
       estimatedFragmentOps: 195, usesStorageBuffers: false, usesTextures: true,
     },
   },
+  {
+    id: 'jelly-switch',
+    title: 'Translucent Jelly Switch',
+    officialPath: 'rendering/jelly-switch',
+    category: 'rendering',
+    description: 'Native >1024i FP2.0 SDF jelly switch, Snell refraction & AO',
+    pipelineLabel: 'RSX NAT4K JELLY',
+    defaultScale: '360p',
+    renderPipelines: [
+      {
+        id: 'jelly_switch',
+        shaderFile: 'examples/shaders/jelly-switch.tgpu.ts',
+        maxLoopSteps: 40,
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: true, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 1880, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'global-illumination',
+    title: 'Cornell Box Multi-Bounce GI',
+    officialPath: 'rendering/global-illumination',
+    category: 'rendering',
+    description: 'Native >1024i FP2.0 Cornell Box soft shadows & color-bleed GI',
+    pipelineLabel: 'RSX NAT4K GI',
+    defaultScale: '360p',
+    renderPipelines: [
+      {
+        id: 'global_illum',
+        shaderFile: 'examples/shaders/global-illumination.tgpu.ts',
+        maxLoopSteps: 8,
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: true, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 1620, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
 ];

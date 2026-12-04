@@ -866,6 +866,10 @@ export function optimizeNv40Instructions(
           for (let j = i + 2; j < instrs.length; j++) {
             const cur = instrs[j]!;
             if (cur.isControl) break;
+            // Cannot rename tmpReg -> dstReg across a partial write to tmpReg
+            if (cur.dst && cur.dst.kind === 'reg' && cur.dst.regNum === tmpReg && !isFullMask(cur.dstMask)) {
+              break;
+            }
             if (isRegChannelsDeadAt(lo2, j, tmpReg, 0b1111)) {
               endIdx = j;
               break;

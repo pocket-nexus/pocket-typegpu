@@ -2,13 +2,17 @@
 
 > **Bring [TypeGPU](https://docs.swmansion.com/TypeGPU/) (`'use gpu'` TypeScript shaders & compute) to consoles and handhelds with no browser and no WebGPU/wgpu — starting on real PlayStation 3 hardware (RSX NV40 + Cell 6×SPU).**
 
-Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **34 ported official TypeGPU examples live at 1080p HDMI output** (Phase 2.5 PS3 Ultimate Parity in progress — see [`ROADMAP.md`](ROADMAP.md)).
+Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **36 ported official TypeGPU examples live at 1080p HDMI output** (Phase 1 + Phase 2 + Phase 2.5 PS3 Ultimate Parity **COMPLETE** — see [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
 ## Live PlayStation 3 Hardware Gallery (`1920×1080` HDMI Captures)
 
 All screenshots below are **real, unedited framebuffer captures** from a PlayStation 3 Slim (CECH-2512B, 4.81 CEX, RSX NV40 + 6× Cell SPU), compiled directly from [`examples/shaders/*.tgpu.ts`](examples/shaders/) with zero hand-written WGSL or assembly:
+
+| `rendering/jelly-switch` (**30 FPS**, **Native 2,184i FP2.0** past `cgcomp` 1024 wall!) | `rendering/global-illumination` (**20 FPS**, **Native 1,584i FP2.0** Cornell Box GI) |
+|---|---|
+| ![Jelly Switch 2184i on PS3](docs/images/35-jelly-switch.jpg) | ![Cornell Box Global Illumination 1584i on PS3](docs/images/36-global-illumination.jpg) |
 
 | `rendering/radiance-cascades` (**30 FPS @ 1080p**, 4-Pass 2D GI RTT) | `simple/liquid-glass` (**30 FPS @ 1080p**, 2-Pass Chromatic Refraction) |
 |---|---|
@@ -142,13 +146,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full multi-target hardw
 | 32 | [`rendering/radiance-cascades`](examples/shaders/radiance-cascades.tgpu.ts) | 4-Pass GI RTT: Scene (`378i`) + Hi (`96i`) + Lo (`183i`) + Display (`108i`) | `1080p` | **30 FPS** (`33.4 ms`) |
 | 33 | [`algorithms/jump-flood-voronoi`](examples/shaders/jump-flood-voronoi.tgpu.ts) | 8-Pass Ping-Pong JFA RTT (`128..1`, `184i`) + Display (`169i`) | `1080p` | **26 FPS** (`39.1 ms`) |
 | 34 | [`simple/liquid-glass`](examples/shaders/liquid-glass.tgpu.ts) | 2-Pass RTT: Backdrop (`466i`) + Chromatic SDF Glass Lens (`274i`) | `1080p` | **30 FPS** (`33.3 ms`) |
+| 35 | [`rendering/jelly-switch`](examples/shaders/jelly-switch.tgpu.ts) | **Native NV40 FP2.0 (`nv40-fp-assembler.ts`)**: VP `22i` · **FP `2184i/29r` (`54.4 KB`)** | `360p→1080p` | **30 FPS** (`33.4 ms`) |
+| 36 | [`rendering/global-illumination`](examples/shaders/global-illumination.tgpu.ts) | **Native NV40 FP2.0 (`nv40-fp-assembler.ts`)**: VP `22i` · **FP `1584i/31r` (`37.0 KB`)** | `360p→1080p` | **20 FPS** (`50.0 ms`) |
 
 ---
 
 ## Key Technical Highlights
 
 1. **Real `'use gpu'` TypeScript Frontend (`tgsl-transpiler.ts` + `typegpu-bridge.ts`)**: Parses standard TypeScript shader functions containing `'use gpu'`, `d.struct`, `d.vec*`, `std.*`, `u.$` uniform dereferences, `tgpu.vertexFn`/`fragmentFn`/`computeFn`, `tgpu.unroll`, `tgpu.accessor`, cross-file imports, `@typegpu/color`/`@typegpu/sdf` stdlib injection, compile-time `tgpu.slot` specialization, and pre-resolved `tgpu.resolve()` WGSL bridging.
-2. **RSX NV40 Shader Compiler & Peephole Optimizer (`nv40-codegen.ts` + `nv40-peephole.ts`)**: Performs full function inlining, struct flattening, per-statement liveness dead-register reclamation, zero-instruction lazy swizzles, float4/matrix uniform packing, structured `while`/`switch`/`continue`/early-`return` lowering, NV40 hardware derivatives (`DDX`/`DDY`/`fwidth`) & `TXL`, native NV40 hardware control flow (`LOOP`/`IF`/`ELSE`/`ADDC`/`BRK` — avoiding PSL1GHT `cgcomp`'s silent `SUBC` drop), and fixed-point peephole optimization (**-28.4% FP instructions** across all 16 pipelines).
+2. **RSX NV40 Compiler, 9-Pass Optimizer & Native 4K FP2.0 Assembler (`nv40-codegen.ts` + `nv40-peephole.ts` + `nv40-fp-assembler.ts`)**: Full function inlining, struct flattening, float4/matrix/array uniform packing, structured `while`/`switch`/`continue`/early-`return` lowering, NV40 hardware derivatives (`DDX`/`DDY`/`fwidth`) & `TXL` (`2D`/`CUBE`/`3D`), 9-pass code-density optimization (-28% to -39% FP), and a **native 128-bit NV40 FP2.0 `.fpo` binary assembler** verified bit-for-bit against `cgcomp -a -f` that breaks `cgcomp`'s hardcoded ~1024-instruction segfault wall up to RSX's true **4,096-instruction** hardware limit.
 3. **Universal Auto-Generated Cell 6×SPU Compute Engine (`spu-codegen.ts` + `tgpu_spu_worker.c`)**: Compiles WGSL `@compute` shaders (including `var<workgroup>` + `workgroupBarrier()` multi-phase Local Store lowering and Cell MFC hardware LL/SC `atomic` ops via `mfc_getllar`/`mfc_putllc`) into zero-warning `-O3` Cell SPU C99 kernels with auto-generated multi-buffer 16 KiB chunked DMA dispatch (1–8 buffers, zero manual per-kernel C glue), live `buffer.read()` JS readback verification, and direct RSX VRAM vertex/texture upload across all **6 hardware 3.2 GHz SPUs**.
 4. **Standalone Full-3D PS3 Homebrew (`TGPU00001`)**: Builds an independent `EBOOT.BIN` + installable `pocket-typegpu-ps3.pkg` with dynamic `.vpo`/`.fpo` loading, `ppu-gcc` 13 strict-aliasing-safe FP uniform patching (`rsxInlineTransfer`), Z24S8 depth/stencil, 16/32-bit IBOs, Morton-swizzled hardware `CUBE` & `3D` textures, user Offscreen RTTs, multi-resolution upscaling (`360p`/`540p`/`720p`/`1080p`), crisp 3× Retina SolidJS telemetry HUD, and TCP DevShell live hot-reload.
 
@@ -166,16 +172,17 @@ pocket-typegpu/
 │       │   ├── wgsl-ast.ts          # Typed WGSL AST
 │       │   ├── wgsl-parser.ts       # Recursive-descent WGSL parser
 │       │   ├── nv40-codegen.ts      # WGSL -> PS3 RSX NV40 (!!VP2.0 / !!FP2.0)
-│       │   ├── nv40-peephole.ts     # Fixed-point NV40 MOV/MAD/DSE optimizer
+│       │   ├── nv40-peephole.ts     # 9-pass NV40 DSE/CSE/MAD/LICM optimizer
+│       │   ├── nv40-fp-assembler.ts # Native 128-bit NV40 FP2.0 .fpo assembler (up to 4096i)
 │       │   └── spu-codegen.ts       # WGSL @compute -> Cell 6xSPU C99 kernel
 │       ├── backends/targets.ts      # PS3 / Vita / 3DS / PSP capability & audit layer
 │       ├── runtime/                 # TypeGPU-compatible JS runtime shim (QuickJS)
 │       └── cli.ts                   # End-to-end shader compiler & target auditor
 ├── examples/
-│   ├── shaders/*.tgpu.ts            # 34 official TypeGPU examples in 'use gpu' TS
+│   ├── shaders/*.tgpu.ts            # 36 official TypeGPU examples in 'use gpu' TS
 │   ├── mesh3d.ts                    # Procedural 3D meshes & mat4/cubemap builders
 │   ├── catalog.ts                   # Example pipeline & feature manifest
-│   └── runners.ts                   # Interactive DualShock 3 runners for all 34 demos
+│   └── runners.ts                   # Interactive DualShock 3 runners for all 36 demos
 ├── native/ps3/                      # Standalone PS3 Homebrew (TGPU00001)
 │   ├── rsx_tgpu.{h,c}               # Dynamic RSX NV40 pipeline + multi-res RTT engine
 │   ├── tgpu_spu.{h,c}               # Cell 6xSPU compute pool host controller
@@ -200,7 +207,7 @@ Requires [Bun](https://bun.sh), Docker (`hldtux/ps3dev:latest` for `cgcomp`/`ppu
 # 1. Run compiler & multi-target unit tests
 bun test
 
-# 2. Transpile all 34 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
+# 2. Transpile all 36 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
 bun run compile:shaders
 
 # 3. Inspect PS3 / Vita / 3DS / PSP compatibility matrix
@@ -215,7 +222,7 @@ PS3_IP=192.168.8.143 bun run deploy:ps3
 ```
 
 ### DualShock 3 Controls
-- **`L1 / R1`**: Switch between all 34 official TypeGPU examples
+- **`L1 / R1`**: Switch between all 36 official TypeGPU examples
 - **`○` (Circle)**: Cycle live render scale (`1080p` / `720p` / `540p` / `360p` → 1080p RSX upscale)
 - **`SELECT`**: Toggle 3× Retina telemetry HUD
 - **`× / □ / △ / D-Pad / Sticks`**: Per-example live controls (drag Jelly Slider spring physics, swap Vaporrave `tgpu.slot` Circles/Grid, cycle Boids presets & palettes, paint live cells in Game of Life, orbit Ray Marching / Phong / Clouds, switch Physarum Slime Mold colonies)

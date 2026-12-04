@@ -378,6 +378,7 @@ export interface CompiledPipelineInfo {
   readonly vpBytes: number;
   readonly fpBytes: number;
   readonly fpHasLoops: boolean;
+  readonly fpAssembler: 'native-nv40' | 'cgcomp';
 }
 
 export type UniformFieldMeta = {
@@ -525,6 +526,7 @@ export class PocketTgpuRenderPipeline {
       vpBytes: meta.vpBytes,
       fpBytes: meta.fpBytes,
       fpHasLoops: meta.fpHasLoops,
+      fpAssembler: meta.fpAssembler,
     };
   }
 

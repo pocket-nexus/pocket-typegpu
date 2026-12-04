@@ -1,5 +1,5 @@
 // PlayStation 3 Standalone Homebrew: Pocket TypeGPU (TGPU00001)
-// 34 Official TypeGPU Examples compiled to RSX NV40 (.vpo/.fpo) + Cell 6xSPU ELF + 3x Retina HUD.
+// 36 Official TypeGPU Examples compiled to RSX NV40 (.vpo/.fpo, up to 4096i) + Cell 6xSPU ELF + 3x Retina HUD.
 import "./dist/pocket-typegpu.styles.ts";
 import { createSignal, For, Show } from "solid-js";
 import { mount } from "@pocketjs/framework";
@@ -45,9 +45,13 @@ function App() {
 
   const updateShaderStats = () => {
     const info = examples[activeIdx]!.getPipelineInfo();
-    setShaderStats(
-      `VP ${info.vpInstr}i/${info.vpRegs}r  FP ${info.fpInstr}i/${info.fpRegs}r${info.fpHasLoops ? " LOOP" : ""}`,
-    );
+    if (info.fpAssembler === "native-nv40") {
+      setShaderStats(`FP ${info.fpInstr}i/${info.fpRegs}r NAT4K`);
+    } else {
+      setShaderStats(
+        `VP ${info.vpInstr}i/${info.vpRegs}r  FP ${info.fpInstr}i/${info.fpRegs}r${info.fpHasLoops ? " LOOP" : ""}`,
+      );
+    }
   };
   updateShaderStats();
 
