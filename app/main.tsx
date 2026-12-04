@@ -1,5 +1,5 @@
 // PlayStation 3 Standalone Homebrew: Pocket TypeGPU (TGPU00001)
-// 22 Official TypeGPU Examples compiled to RSX NV40 (.vpo/.fpo) + Cell 6xSPU ELF + 3x Retina HUD.
+// 26 Official TypeGPU Examples compiled to RSX NV40 (.vpo/.fpo) + Cell 6xSPU ELF + 3x Retina HUD.
 import "./dist/pocket-typegpu.styles.ts";
 import { createSignal, For, Show } from "solid-js";
 import { mount } from "@pocketjs/framework";

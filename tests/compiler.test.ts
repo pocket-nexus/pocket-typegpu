@@ -17,8 +17,8 @@ import { EXAMPLE_CATALOG } from '../examples/catalog.ts';
 const ROOT = resolve(import.meta.dir, '..');
 
 describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compiler', () => {
-  test('transpiles and compiles all 22 official TypeGPU examples cleanly', () => {
-    expect(EXAMPLE_CATALOG.length).toBe(22);
+  test('transpiles and compiles all 26 official TypeGPU examples cleanly', () => {
+    expect(EXAMPLE_CATALOG.length).toBe(26);
 
     for (const ex of EXAMPLE_CATALOG) {
       for (const rp of ex.renderPipelines) {
@@ -53,11 +53,18 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
       for (const ck of ex.computeKernels) {
         const abs = join(ROOT, ck.shaderFile);
         const tsSrc = readFileSync(abs, 'utf8');
-        const stages = transpileTgslToWgsl(tsSrc, { baseDir: dirname(abs) });
+        const stages = transpileTgslToWgsl(tsSrc, {
+          baseDir: dirname(abs),
+          computeEntry: ck.computeEntry,
+        });
         expect(stages.computeWgsl).toBeDefined();
 
         const spu = compileWgslToSpu(parseWgsl(stages.computeWgsl!), ck.id);
-        expect(spu.cSource).toContain(`tg_kernel_${ck.id}_item`);
+        const expectedCore = spu.usesWorkgroupMemory || spu.hasWorkgroupBarrier
+          ? `tg_kernel_${ck.id}_wg`
+          : `tg_kernel_${ck.id}_item`;
+        expect(spu.cSource).toContain(expectedCore);
+        expect(spu.cSource).toContain(`tg_dispatch_${ck.id}`);
         expect(spu.storages.length).toBeGreaterThanOrEqual(2);
       }
     }
@@ -627,6 +634,172 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
       // Verify voxel (0,0,0) packed at offset 0 and padding slice x=7 left zeroed
       expect(capturedBytes![3]).toBe(255);
       expect(capturedBytes![7 * 4 + 3]).toBe(0);
+    } finally {
+      globalThis.__tgpu = prevBridge;
+    }
+  });
+
+  test('M2.4 lowers workgroupVar + workgroupBarrier() into multi-phase SPU Local Store execution', () => {
+    const src = readFileSync(join(ROOT, 'examples/shaders/matrix-multiplication.tgpu.ts'), 'utf8');
+    const stages = transpileTgslToWgsl(src);
+    expect(stages.computeWgsl).toBeDefined();
+    expect(stages.computeWgsl).toContain('var<workgroup> tileA: array<f32, 64>;');
+    expect(stages.computeWgsl).toContain('var<workgroup> tileB: array<f32, 64>;');
+    expect(stages.computeWgsl).toContain('workgroupBarrier();');
+
+    const spu = compileWgslToSpu(parseWgsl(stages.computeWgsl!), 'matmul_tiled');
+    expect(spu.usesWorkgroupMemory).toBe(true);
+    expect(spu.hasWorkgroupBarrier).toBe(true);
+    expect(spu.workgroupSize).toEqual([8, 8, 1]);
+    expect(spu.storages.length).toBe(3);
+    // Workgroup shared arrays live in Local Store
+    expect(spu.cSource).toContain('float wg_tileA[64] __attribute__((aligned(16)));');
+    expect(spu.cSource).toContain('float wg_tileB[64] __attribute__((aligned(16)));');
+    // Per-thread variables crossing barrier phases are hoisted to [64] Local Store arrays
+    expect(spu.cSource).toContain('float acc[64];');
+    expect(spu.cSource).toContain('for (uint32_t _lid = 0u; _lid < 64u; ++_lid)');
+    expect(spu.cSource).toContain('/* workgroupBarrier() */');
+    // Auto-generated multi-buffer chunked DMA dispatcher
+    expect(spu.cSource).toContain('static void tg_dispatch_matmul_tiled(const TgpuSpuJob *job)');
+    expect(spu.cSource).toContain('tgpu_dma_get_chunked(');
+    expect(spu.cSource).toContain('tgpu_dma_put_chunked(');
+  });
+
+  test('M2.4 lowers WGSL atomics (atomicAdd/Max/Min/Load/Store/CAS) to Cell SPU MFC LL/SC helpers', () => {
+    const tsAtomicSrc = `
+      import { tgpu, d, std } from '../../packages/pocket-typegpu/src/runtime/shader-dsl.ts';
+      const counters = tgpu.storage(d.arrayOf(d.atomic(d.u32)), 'read_write');
+      const signedBuf = tgpu.storage(d.arrayOf(d.atomic(d.i32)), 'read_write');
+      const wgAcc = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), 16));
+
+      export const atomicKernel = tgpu.computeFn({
+        workgroupSize: [16, 1, 1],
+        in: { gid: d.builtin.globalInvocationId, lid: d.builtin.localInvocationId },
+      })((input) => {
+        'use gpu';
+        const idx = input.gid.x;
+        const prev = std.atomicAdd(counters[0], d.u32(1));
+        std.atomicMax(counters[1], idx);
+        std.atomicMin(counters[2], idx);
+        const cur = std.atomicLoad(counters[0]);
+        std.atomicStore(counters[3], cur + prev);
+        const cas = std.atomicCompareExchangeWeak(counters[4], d.u32(0), idx);
+        if (cas.exchanged) {
+          std.atomicAdd(signedBuf[0], d.i32(7));
+        }
+        std.atomicAdd(wgAcc[input.lid.x], d.u32(1));
+        std.workgroupBarrier();
+      });
+    `;
+    const stages = transpileTgslToWgsl(tsAtomicSrc);
+    expect(stages.computeWgsl).toContain('array<atomic<u32>>');
+    expect(stages.computeWgsl).toContain('array<atomic<i32>>');
+    expect(stages.computeWgsl).toContain('atomicAdd(&counters[0]');
+    expect(stages.computeWgsl).toContain('atomicCompareExchangeWeak(&counters[4]');
+
+    const spu = compileWgslToSpu(parseWgsl(stages.computeWgsl!), 'atomic_test');
+    expect(spu.usesAtomics).toBe(true);
+    expect(spu.storages[0]?.isAtomic).toBe(true);
+    expect(spu.storages[0]?.atomicScalar).toBe('u32');
+    expect(spu.storages[1]?.isAtomic).toBe(true);
+    expect(spu.storages[1]?.atomicScalar).toBe('i32');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_add_u32(');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_max_u32(');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_min_u32(');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_load_u32(');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_store_u32(');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_cas_u32(');
+    expect(spu.cSource).toContain('tgpu_spu_atomic_add_i32(');
+    expect(spu.cSource).toContain('tgpu_ls_atomic_add_u32(');
+
+    // Verify native SPU worker implements real Cell MFC lock-line reservations
+    const workerC = readFileSync(join(ROOT, 'native/ps3/tgpu_spu_worker.c'), 'utf8');
+    expect(workerC).toContain('mfc_getllar(');
+    expect(workerC).toContain('mfc_putllc(');
+    expect(workerC).toContain('mfc_read_atomic_status()');
+    expect(workerC).toContain('tgpu_spu_dispatch_generated(&g_job);');
+  });
+
+  test('M2.4 auto-generates multi-buffer SPU dispatcher table & runtime buffer.read() / dispatchWorkgroups()', () => {
+    const genHeader = readFileSync(join(ROOT, 'generated/spu/tgpu_generated_kernels.h'), 'utf8');
+    expect(genHeader).toContain('TGPU_SPU_KERNEL_MATMUL_TILED');
+    expect(genHeader).toContain('TGPU_SPU_KERNEL_GRAVITY_STEP');
+    expect(genHeader).toContain('TGPU_SPU_KERNEL_CONFETTI_STEP');
+    expect(genHeader).toContain('TGPU_SPU_KERNEL_FLUID_ADVECT_DYE');
+    expect(genHeader).toContain('static void tgpu_spu_dispatch_generated(const TgpuSpuJob *job)');
+
+    // Test runtime buffer.read() and computePipeline.dispatchWorkgroups() against mock native bridge
+    const backing = new Map<number, Uint8Array>();
+    let nextBufId = 1;
+    let lastDispatch: Record<string, unknown> | null = null;
+    const prevBridge = globalThis.__tgpu;
+    globalThis.__tgpu = {
+      createBuffer(sz: number) {
+        const id = nextBufId++;
+        backing.set(id, new Uint8Array(sz));
+        return id;
+      },
+      writeBuffer(id: number, off: number, data: ArrayBufferView) {
+        const dst = backing.get(id)!;
+        dst.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), off);
+        return true;
+      },
+      readComputeBuffer(id: number, off = 0, len = 0) {
+        const src = backing.get(id)!;
+        const end = len > 0 ? off + len : src.byteLength;
+        return src.slice(off, end).buffer;
+      },
+      dispatchComputeGeneric(
+        kernelId: number,
+        bufIds: number[],
+        bufFlags: number[],
+        params: ArrayBufferView,
+        wgX: number,
+        wgY: number,
+        wgZ: number,
+        totalX: number,
+        totalY: number,
+        totalZ: number,
+        wgSizeX: number,
+        wgSizeY: number,
+        wgSizeZ: number,
+      ) {
+        lastDispatch = { kernelId, bufIds, bufFlags, wgX, wgY, wgZ, totalX, totalY, totalZ, wgSizeX, wgSizeY, wgSizeZ, paramsLen: params.byteLength };
+        // Simulate writing result floats to buffer C (bufIds[2])
+        const cBytes = backing.get(bufIds[2]!)!;
+        const cF32 = new Float32Array(cBytes.buffer);
+        cF32[0] = 42.5;
+        cF32[1] = -3.25;
+        return true;
+      },
+    } as unknown as typeof globalThis.__tgpu;
+
+    try {
+      const root = new PocketTgpuRoot(() => new Uint8Array(0));
+      const a = root.createBuffer(16, new Float32Array([1, 2, 3, 4]));
+      const b = root.createBuffer(16, new Float32Array([5, 6, 7, 8]));
+      const c = root.createBuffer(16, undefined, 'f32');
+      const pipe = root.createGuardedComputePipeline('matmul_tiled');
+
+      const ok = pipe.dispatchWorkgroups(4, 4, 1, {
+        buffers: [a, b, c],
+        params: new Uint32Array([32, 0, 0, 0]),
+        totalX: 32,
+        totalY: 32,
+      });
+      expect(ok).toBe(true);
+      expect(lastDispatch).not.toBeNull();
+      expect(lastDispatch!.wgX).toBe(4);
+      expect(lastDispatch!.wgY).toBe(4);
+      expect(lastDispatch!.wgSizeX).toBe(8);
+      expect(lastDispatch!.wgSizeY).toBe(8);
+      expect(lastDispatch!.bufFlags).toEqual([1, 1, 6]); // READ, READ, WRITE|SLICE
+
+      const outF32 = c.read('f32') as Float32Array;
+      expect(outF32[0]).toBeCloseTo(42.5, 5);
+      expect(outF32[1]).toBeCloseTo(-3.25, 5);
+      const outBytes = c.readBytes();
+      expect(outBytes.byteLength).toBe(16);
     } finally {
       globalThis.__tgpu = prevBridge;
     }

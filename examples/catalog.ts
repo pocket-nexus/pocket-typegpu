@@ -1,5 +1,5 @@
 /**
- * Catalog of 19 Official TypeGPU Examples Ported to pocket-typegpu (M2.2 PS3 Showcase).
+ * Catalog of 26 Official TypeGPU Examples Ported to pocket-typegpu (M2.4 Universal 6xSPU).
  *
  * Every example points to a real `'use gpu'` TypeScript shader module (`examples/shaders/*.tgpu.ts`)
  * transpiled at build time: TS ('use gpu') -> WGSL -> RSX NV40 (.vpo/.fpo) & Cell 6xSPU C99 ELF.
@@ -19,13 +19,14 @@ export interface RenderPipelineRef {
 export interface ComputeKernelRef {
   id: string;
   shaderFile: string;
+  computeEntry?: string;
 }
 
 export interface ExampleCatalogEntry {
   id: string;
   title: string;
   officialPath: string;
-  category: 'simple' | 'rendering' | 'simulation';
+  category: 'simple' | 'rendering' | 'simulation' | 'image-processing' | 'algorithms';
   description: string;
   pipelineLabel: string;
   defaultScale: '1080p' | '720p' | '540p' | '360p';
@@ -453,6 +454,82 @@ export const EXAMPLE_CATALOG: ExampleCatalogEntry[] = [
       hasVertex: true, hasFragment: true, hasCompute: false,
       hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
       estimatedFragmentOps: 95, usesStorageBuffers: false, usesTextures: true,
+    },
+  },
+  {
+    id: 'matrix-multiplication',
+    title: 'Tiled Matrix Multiply',
+    officialPath: 'algorithms/matrix-multiplication',
+    category: 'algorithms',
+    description: '6xSPU 8x8 workgroupVar tiled C=A*B + buffer.read() CPU verify',
+    pipelineLabel: '6xSPU WG-TILED',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'matmul', shaderFile: 'examples/shaders/matrix-multiplication.tgpu.ts' }],
+    computeKernels: [
+      { id: 'matmul_tiled', shaderFile: 'examples/shaders/matrix-multiplication.tgpu.ts' },
+    ],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: true,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 85, usesStorageBuffers: true, usesTextures: true,
+    },
+  },
+  {
+    id: 'gravity',
+    title: 'N-Body 3D Gravity',
+    officialPath: 'simulation/gravity',
+    category: 'simulation',
+    description: '6xSPU 320-body 3D N-body orbital gravity + RSX additive glow',
+    pipelineLabel: '6xSPU N-BODY 3D',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'gravity', shaderFile: 'examples/shaders/gravity.tgpu.ts' }],
+    computeKernels: [
+      { id: 'gravity_step', shaderFile: 'examples/shaders/gravity.tgpu.ts' },
+    ],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: true,
+      hasLoopsInFragment: false, hasBranchingInFragment: false, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 24, usesStorageBuffers: true, usesTextures: false,
+    },
+  },
+  {
+    id: 'confetti',
+    title: '3D Confetti Physics',
+    officialPath: 'simulation/confetti',
+    category: 'simulation',
+    description: '6xSPU 512 tumbling 3D confetti ribbons + RSX metallic shimmer',
+    pipelineLabel: '6xSPU 3D PARTICLES',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'confetti', shaderFile: 'examples/shaders/confetti.tgpu.ts' }],
+    computeKernels: [
+      { id: 'confetti_step', shaderFile: 'examples/shaders/confetti.tgpu.ts' },
+    ],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: true,
+      hasLoopsInFragment: false, hasBranchingInFragment: false, hasTranscendentalsInFragment: false,
+      estimatedFragmentOps: 16, usesStorageBuffers: true, usesTextures: false,
+    },
+  },
+  {
+    id: 'fluid-double-buffering',
+    title: 'Navier-Stokes Fluid',
+    officialPath: 'simulation/fluid-double-buffering',
+    category: 'simulation',
+    description: '6xSPU 64x64 Navier-Stokes double-buffered fluid + bilinear RSX',
+    pipelineLabel: '6xSPU 5-PASS FLUID',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'fluid', shaderFile: 'examples/shaders/fluid-double-buffering.tgpu.ts' }],
+    computeKernels: [
+      { id: 'fluid_advect_vel', shaderFile: 'examples/shaders/fluid-double-buffering.tgpu.ts', computeEntry: 'fluidAdvectVel' },
+      { id: 'fluid_divergence', shaderFile: 'examples/shaders/fluid-double-buffering.tgpu.ts', computeEntry: 'fluidDivergence' },
+      { id: 'fluid_pressure', shaderFile: 'examples/shaders/fluid-double-buffering.tgpu.ts', computeEntry: 'fluidPressure' },
+      { id: 'fluid_project', shaderFile: 'examples/shaders/fluid-double-buffering.tgpu.ts', computeEntry: 'fluidProject' },
+      { id: 'fluid_advect_dye', shaderFile: 'examples/shaders/fluid-double-buffering.tgpu.ts', computeEntry: 'fluidAdvectDye' },
+    ],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: true,
+      hasLoopsInFragment: false, hasBranchingInFragment: false, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 44, usesStorageBuffers: true, usesTextures: true,
     },
   },
 ];

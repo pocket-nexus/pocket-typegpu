@@ -81,6 +81,23 @@ interface NativeTgpuBridge {
   createPipeline(vpo: Uint8Array, fpo: Uint8Array): number;
   createBuffer(byteSize: number): number;
   writeBuffer(bufId: number, offset: number, data: ArrayBufferView): boolean;
+  readBuffer(bufId: number, byteOffset?: number, byteLength?: number): ArrayBuffer | null;
+  createComputeBuffer(byteSize: number): number;
+  writeComputeBuffer(bufId: number, data: ArrayBufferView, offset?: number): boolean;
+  readComputeBuffer(bufId: number, byteOffset?: number, byteLength?: number): ArrayBuffer | null;
+  uploadComputeBufferToVertexBuffer(
+    bufId: number,
+    vbufId: number,
+    byteOffset?: number,
+    byteLength?: number,
+  ): boolean;
+  uploadComputeBufferToTexture(
+    bufId: number,
+    texId: number,
+    w: number,
+    h: number,
+    mode: number,
+  ): boolean;
   createVertexBuffer(dataOrBytes: ArrayBufferView | number): number;
   updateVertexBuffer(vbufId: number, offset: number, data: ArrayBufferView): boolean;
   createIndexBuffer(data: ArrayBufferView, is32Bit?: boolean): number;
@@ -131,6 +148,22 @@ interface NativeTgpuBridge {
     outBufId: number,
     elemCount: number,
     elemBytes: number,
+  ): boolean;
+  dispatchComputeGeneric(
+    kernelId: number,
+    bufIds: readonly number[],
+    bufFlags: readonly number[],
+    params: ArrayBufferView,
+    wgX: number,
+    wgY: number,
+    wgZ: number,
+    totalX?: number,
+    totalY?: number,
+    totalZ?: number,
+    wgSizeX?: number,
+    wgSizeY?: number,
+    wgSizeZ?: number,
+    writeElemBytes?: number,
   ): boolean;
   setRenderScale(mode: number): void;
   beginFrame(r: number, g: number, b: number, a: number): void;
@@ -201,10 +234,30 @@ export interface PocketTgpuUniform<T extends Record<string, unknown>> {
   patch(partial: Partial<T>): void;
 }
 
+export type BufferElementFormat = 'f32' | 'u32' | 'i32' | 'u8';
+export type ComputeTextureUploadMode = 'u32-gray' | 'f32-heatmap' | 'vec4f-rgba' | 'u32-rgba';
+
+export const TGPU_BUF_FLAG_READ = 1;
+export const TGPU_BUF_FLAG_WRITE = 2;
+export const TGPU_BUF_FLAG_SLICE = 4;
+export const TGPU_BUF_FLAG_ATOMIC = 8;
+
 export interface PocketTgpuBuffer {
   readonly id: number;
   readonly byteSize: number;
+  readonly elementFormat: BufferElementFormat;
   write(data: ArrayBufferView, offset?: number): void;
+  read(format?: BufferElementFormat, byteOffset?: number, byteLength?: number): Float32Array | Uint32Array | Int32Array | Uint8Array;
+  readFloat32(byteOffset?: number, byteLength?: number): Float32Array;
+  readUint32(byteOffset?: number, byteLength?: number): Uint32Array;
+  readBytes(byteOffset?: number, byteLength?: number): Uint8Array;
+  uploadToVertexBuffer(vbuf: PocketTgpuVertexBuffer, byteOffset?: number, byteLength?: number): boolean;
+  uploadToTexture(
+    tex: PocketTgpuTexture,
+    mode?: ComputeTextureUploadMode,
+    width?: number,
+    height?: number,
+  ): boolean;
 }
 
 export interface PocketTgpuVertexBuffer {
@@ -587,11 +640,99 @@ export class PocketTgpuRenderPipeline {
 
 export class PocketTgpuComputePipeline {
   readonly id: string;
-  private readonly kernelIndex: number;
+  readonly kernelIndex: number;
+  readonly workgroupSize: readonly [number, number, number];
+  private readonly storages: readonly {
+    readonly name: string;
+    readonly slot: number;
+    readonly elemType: string;
+    readonly elemBytes: number;
+    readonly access: string;
+    readonly isAtomic?: boolean;
+  }[];
+  private boundBuffers: readonly PocketTgpuBuffer[] = [];
+  private boundFlags?: readonly number[];
+  private boundParams: ArrayBufferView = new Float32Array(4);
 
   constructor(meta: (typeof TGPU_MANIFEST.computes)[number]) {
     this.id = meta.id;
     this.kernelIndex = meta.kernelIndex;
+    this.workgroupSize = meta.workgroupSize;
+    this.storages = meta.storages;
+  }
+
+  withBuffers(buffers: readonly PocketTgpuBuffer[], flags?: readonly number[]): this {
+    this.boundBuffers = buffers;
+    this.boundFlags = flags;
+    return this;
+  }
+
+  withParams(params: ArrayBufferView): this {
+    this.boundParams = params;
+    return this;
+  }
+
+  /**
+   * Universal M2.4 Cell 6xSPU multi-buffer 1D/2D/3D workgroup compute dispatch.
+   * Executes directly through auto-generated `tgpu_spu_dispatch_generated` with zero manual C glue.
+   */
+  dispatchWorkgroups(
+    wgX: number,
+    wgY = 1,
+    wgZ = 1,
+    opts?: {
+      buffers?: readonly PocketTgpuBuffer[];
+      flags?: readonly number[];
+      params?: ArrayBufferView;
+      totalX?: number;
+      totalY?: number;
+      totalZ?: number;
+      preloadWrite?: boolean;
+    },
+  ): boolean {
+    const bufs = opts?.buffers ?? this.boundBuffers;
+    const params = opts?.params ?? this.boundParams;
+    const bufIds = bufs.map((b) => b.id);
+    const bufFlags: number[] = [];
+    let minWriteElemBytes = 0;
+
+    for (let i = 0; i < bufs.length; i++) {
+      const sm = this.storages[i];
+      if (opts?.flags && opts.flags[i] !== undefined) {
+        bufFlags.push(opts.flags[i]!);
+      } else if (this.boundFlags && this.boundFlags[i] !== undefined) {
+        bufFlags.push(this.boundFlags[i]!);
+      } else if (sm?.isAtomic) {
+        bufFlags.push(TGPU_BUF_FLAG_READ | TGPU_BUF_FLAG_WRITE | TGPU_BUF_FLAG_ATOMIC);
+      } else if (sm?.access === 'read_write') {
+        const base = TGPU_BUF_FLAG_WRITE | TGPU_BUF_FLAG_SLICE;
+        bufFlags.push(opts?.preloadWrite ? (base | TGPU_BUF_FLAG_READ) : base);
+      } else {
+        bufFlags.push(TGPU_BUF_FLAG_READ);
+      }
+      if (sm && sm.access === 'read_write' && !sm.isAtomic) {
+        if (minWriteElemBytes === 0 || sm.elemBytes < minWriteElemBytes) {
+          minWriteElemBytes = sm.elemBytes;
+        }
+      }
+    }
+
+    return getNative().dispatchComputeGeneric(
+      this.kernelIndex,
+      bufIds,
+      bufFlags,
+      params,
+      Math.max(1, Math.trunc(wgX)),
+      Math.max(1, Math.trunc(wgY)),
+      Math.max(1, Math.trunc(wgZ)),
+      opts?.totalX ?? 0,
+      opts?.totalY ?? 0,
+      opts?.totalZ ?? 0,
+      this.workgroupSize[0],
+      this.workgroupSize[1],
+      this.workgroupSize[2],
+      minWriteElemBytes || 4,
+    );
   }
 
   dispatchThreads(opts: {
@@ -651,16 +792,78 @@ export class PocketTgpuRoot {
     return { layout, resources: resources as Record<string, BindGroupResource> };
   }
 
-  createBuffer(byteSize: number, initial?: ArrayBufferView): PocketTgpuBuffer {
+  createBuffer(
+    byteSize: number,
+    initial?: ArrayBufferView,
+    elementFormat?: BufferElementFormat,
+  ): PocketTgpuBuffer {
     const n = getNative();
     const id = n.createBuffer(byteSize);
     if (id === 0) throw new Error(`pocket-typegpu: failed to allocate buffer (${byteSize} B)`);
     if (initial) n.writeBuffer(id, 0, initial);
+    const inferredFormat: BufferElementFormat =
+      elementFormat ??
+      (initial instanceof Float32Array
+        ? 'f32'
+        : initial instanceof Uint32Array
+          ? 'u32'
+          : initial instanceof Int32Array
+            ? 'i32'
+            : 'u8');
+
+    const readAb = (byteOffset = 0, byteLength = 0): ArrayBuffer => {
+      const ab = n.readComputeBuffer ? n.readComputeBuffer(id, byteOffset, byteLength) : n.readBuffer(id, byteOffset, byteLength);
+      if (!ab) throw new Error(`pocket-typegpu: failed to read back buffer ${id}`);
+      return ab;
+    };
+
+    const modeToInt = (mode: ComputeTextureUploadMode): number => {
+      if (mode === 'f32-heatmap') return 1;
+      if (mode === 'vec4f-rgba') return 2;
+      if (mode === 'u32-rgba') return 3;
+      return 0;
+    };
+
     return {
       id,
       byteSize,
+      elementFormat: inferredFormat,
       write(data: ArrayBufferView, offset = 0) {
         n.writeBuffer(id, offset, data);
+      },
+      read(format?: BufferElementFormat, byteOffset = 0, byteLength = 0) {
+        const ab = readAb(byteOffset, byteLength);
+        const fmt = format ?? inferredFormat;
+        if (fmt === 'f32') return new Float32Array(ab);
+        if (fmt === 'u32') return new Uint32Array(ab);
+        if (fmt === 'i32') return new Int32Array(ab);
+        return new Uint8Array(ab);
+      },
+      readFloat32(byteOffset = 0, byteLength = 0) {
+        return new Float32Array(readAb(byteOffset, byteLength));
+      },
+      readUint32(byteOffset = 0, byteLength = 0) {
+        return new Uint32Array(readAb(byteOffset, byteLength));
+      },
+      readBytes(byteOffset = 0, byteLength = 0) {
+        return new Uint8Array(readAb(byteOffset, byteLength));
+      },
+      uploadToVertexBuffer(vbuf: PocketTgpuVertexBuffer, byteOffset = 0, byteLength = 0) {
+        return n.uploadComputeBufferToVertexBuffer(id, vbuf.id, byteOffset, byteLength);
+      },
+      uploadToTexture(
+        tex: PocketTgpuTexture,
+        mode: ComputeTextureUploadMode = 'u32-gray',
+        width?: number,
+        height?: number,
+      ) {
+        return n.uploadComputeBufferToTexture(
+          id,
+          tex.id,
+          width ?? tex.width,
+          height ?? tex.height,
+          modeToInt(mode),
+        );
       },
     };
   }

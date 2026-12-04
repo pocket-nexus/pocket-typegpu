@@ -753,6 +753,116 @@ bool tgpu_rsx_sync_u32_grid_to_texture(tgpu_rsx *e, uint32_t tex_id, uint32_t bu
   return true;
 }
 
+bool tgpu_rsx_upload_buffer_to_vbuf(tgpu_rsx *e, uint32_t buf_id, uint32_t vbuf_id,
+                                    uint32_t byte_offset, uint32_t byte_len) {
+  if (!e || vbuf_id == 0 || vbuf_id > TGPU_MAX_VBUFS) return false;
+  uint32_t cap = 0;
+  const uint8_t *src = (const uint8_t *)tgpu_rsx_buffer_ptr(e, buf_id, &cap);
+  if (!src) return false;
+  TgpuVramBuf *vb = &e->vbufs[vbuf_id - 1u];
+  if (!vb->used || !vb->vram) return false;
+  uint32_t len = byte_len > 0u ? byte_len : (cap < vb->size ? cap : vb->size);
+  if (byte_offset + len > cap || len > vb->size) return false;
+  memcpy(vb->vram, src + byte_offset, len);
+  __asm__ volatile("sync" ::: "memory");
+  return true;
+}
+
+static inline u32 f32_heatmap_argb(float v) {
+  /* Map signed/normalized float in [-1, 1] -> deep indigo -> cyan -> pearl -> amber -> crimson */
+  float t = v * 0.5f + 0.5f;
+  if (t < 0.0f) t = 0.0f; else if (t > 1.0f) t = 1.0f;
+  float r, g, b;
+  if (t < 0.25f) {
+    float u = t * 4.0f;
+    r = 0.05f + 0.05f * u;
+    g = 0.08f + 0.48f * u;
+    b = 0.35f + 0.55f * u;
+  } else if (t < 0.5f) {
+    float u = (t - 0.25f) * 4.0f;
+    r = 0.10f + 0.78f * u;
+    g = 0.56f + 0.36f * u;
+    b = 0.90f + 0.06f * u;
+  } else if (t < 0.75f) {
+    float u = (t - 0.5f) * 4.0f;
+    r = 0.88f + 0.12f * u;
+    g = 0.92f - 0.34f * u;
+    b = 0.96f - 0.78f * u;
+  } else {
+    float u = (t - 0.75f) * 4.0f;
+    r = 1.00f - 0.08f * u;
+    g = 0.58f - 0.44f * u;
+    b = 0.18f + 0.12f * u;
+  }
+  return pack_argb(r, g, b, 1.0f);
+}
+
+bool tgpu_rsx_upload_buffer_to_texture(tgpu_rsx *e, uint32_t buf_id, uint32_t tex_id,
+                                       uint32_t width, uint32_t height, uint32_t mode) {
+  if (!e || tex_id == 0 || tex_id > TGPU_MAX_TEXTURES) return false;
+  TgpuTexture *t = &e->texs[tex_id - 1u];
+  uint32_t cap = 0;
+  const void *raw = tgpu_rsx_buffer_ptr(e, buf_id, &cap);
+  if (!t->used || t->is_cube || t->is_3d || !t->vram || !raw || width > t->width || height > t->height) {
+    return false;
+  }
+  if (mode == 0u) {
+    if (cap < width * height * 4u) return false;
+    const uint32_t *src = (const uint32_t *)raw;
+    for (uint32_t y = 0; y < height; y++) {
+      u32 *dst = (u32 *)((uint8_t *)t->vram + y * t->pitch);
+      const uint32_t *row = src + y * width;
+      for (uint32_t x = 0; x < width; x++) {
+        uint32_t v = row[x] > 255u ? 255u : row[x];
+        dst[x] = 0xFF000000u | (v << 16) | (v << 8) | v;
+      }
+    }
+  } else if (mode == 1u) {
+    if (cap < width * height * 4u) return false;
+    const float *src = (const float *)raw;
+    float max_abs = 1e-4f;
+    uint32_t total = width * height;
+    for (uint32_t i = 0; i < total; i++) {
+      float a = fabsf(src[i]);
+      if (a > max_abs) max_abs = a;
+    }
+    float inv = 1.0f / max_abs;
+    for (uint32_t y = 0; y < height; y++) {
+      u32 *dst = (u32 *)((uint8_t *)t->vram + y * t->pitch);
+      const float *row = src + y * width;
+      for (uint32_t x = 0; x < width; x++) {
+        dst[x] = f32_heatmap_argb(row[x] * inv);
+      }
+    }
+  } else if (mode == 2u) {
+    if (cap < width * height * 16u) return false;
+    const float *src = (const float *)raw;
+    for (uint32_t y = 0; y < height; y++) {
+      u32 *dst = (u32 *)((uint8_t *)t->vram + y * t->pitch);
+      const float *row = src + y * width * 4u;
+      for (uint32_t x = 0; x < width; x++) {
+        const float *px = row + x * 4u;
+        dst[x] = pack_argb(px[0], px[1], px[2], px[3]);
+      }
+    }
+  } else if (mode == 3u) {
+    if (cap < width * height * 4u) return false;
+    const uint8_t *src = (const uint8_t *)raw;
+    for (uint32_t y = 0; y < height; y++) {
+      u32 *dst = (u32 *)((uint8_t *)t->vram + y * t->pitch);
+      const uint8_t *row = src + y * width * 4u;
+      for (uint32_t x = 0; x < width; x++) {
+        const uint8_t *px = row + x * 4u;
+        dst[x] = ((u32)px[3] << 24) | ((u32)px[0] << 16) | ((u32)px[1] << 8) | (u32)px[2];
+      }
+    }
+  } else {
+    return false;
+  }
+  __asm__ volatile("sync" ::: "memory");
+  return true;
+}
+
 static void swizzle_cube_faces(uint8_t *vram, uint32_t size, uint32_t face_bytes,
                                const uint8_t *faces_rgba) {
   const uint32_t face_src_bytes = size * size * 4u;

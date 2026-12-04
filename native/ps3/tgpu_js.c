@@ -240,6 +240,61 @@ static JSValue js_write_buffer(JSContext *ctx, JSValueConst this_val, int argc, 
   return JS_NewBool(ctx, tgpu_rsx_write_buffer(g_rsx, id, off, src, (uint32_t)len));
 }
 
+/* __tgpu.writeComputeBuffer(bufId: number, typedArray, offset?: number) -> boolean */
+static JSValue js_write_compute_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_FALSE;
+  uint32_t id = 0, off = 0;
+  if (JS_ToUint32(ctx, &id, argv[0]) != 0) return JS_FALSE;
+  if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToUint32(ctx, &off, argv[2]);
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[1], &len, NULL);
+  if (!src || len == 0) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_write_buffer(g_rsx, id, off, src, (uint32_t)len));
+}
+
+/* __tgpu.readComputeBuffer(bufId: number, byteOffset?: number, byteLength?: number) -> ArrayBuffer | null */
+static JSValue js_read_compute_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 1) return JS_NULL;
+  uint32_t id = 0, off = 0, req_len = 0;
+  if (JS_ToUint32(ctx, &id, argv[0]) != 0) return JS_NULL;
+  if (argc >= 2 && !JS_IsUndefined(argv[1])) JS_ToUint32(ctx, &off, argv[1]);
+  if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToUint32(ctx, &req_len, argv[2]);
+  uint32_t cap = 0;
+  __asm__ volatile("sync" ::: "memory");
+  const uint8_t *ptr = (const uint8_t *)tgpu_rsx_buffer_ptr(g_rsx, id, &cap);
+  if (!ptr || off > cap) return JS_NULL;
+  uint32_t len = (req_len > 0u) ? req_len : (cap - off);
+  if (off + len > cap) len = cap - off;
+  return JS_NewArrayBufferCopy(ctx, ptr + off, len);
+}
+
+/* __tgpu.uploadComputeBufferToVertexBuffer(bufId, vbufId, byteOffset?, byteLength?) -> boolean */
+static JSValue js_upload_compute_to_vbuf(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_FALSE;
+  uint32_t bid = 0, vbid = 0, off = 0, len = 0;
+  if (JS_ToUint32(ctx, &bid, argv[0]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &vbid, argv[1]) != 0) return JS_FALSE;
+  if (argc >= 3 && !JS_IsUndefined(argv[2])) JS_ToUint32(ctx, &off, argv[2]);
+  if (argc >= 4 && !JS_IsUndefined(argv[3])) JS_ToUint32(ctx, &len, argv[3]);
+  return JS_NewBool(ctx, tgpu_rsx_upload_buffer_to_vbuf(g_rsx, bid, vbid, off, len));
+}
+
+/* __tgpu.uploadComputeBufferToTexture(bufId, texId, w, h, mode) -> boolean */
+static JSValue js_upload_compute_to_tex(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 5) return JS_FALSE;
+  uint32_t bid = 0, tid = 0, w = 0, h = 0, mode = 0;
+  if (JS_ToUint32(ctx, &bid, argv[0]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &tid, argv[1]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &w, argv[2]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &h, argv[3]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &mode, argv[4]) != 0) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_upload_buffer_to_texture(g_rsx, bid, tid, w, h, mode));
+}
+
 /* __tgpu.createVertexBuffer(typedArray) -> number */
 static JSValue js_create_vertex_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -477,6 +532,66 @@ static JSValue js_dispatch_compute(JSContext *ctx, JSValueConst this_val, int ar
   return JS_NewBool(ctx, ok);
 }
 
+/* __tgpu.dispatchComputeGeneric(kernelId, bufIdsArr, bufFlagsArr, paramsF32,
+ *   wgX, wgY, wgZ, totalX?, totalY?, totalZ?, wgSizeX?, wgSizeY?, wgSizeZ?, writeElemBytes?) -> boolean */
+static JSValue js_dispatch_compute_generic(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || !g_spu || argc < 7) return JS_FALSE;
+  TgpuSpuGenericDispatch desc;
+  memset(&desc, 0, sizeof desc);
+  if (JS_ToUint32(ctx, &desc.kernel_id, argv[0]) != 0) return JS_FALSE;
+
+  if (JS_IsArray(ctx, argv[1])) {
+    JSValue lv = JS_GetPropertyStr(ctx, argv[1], "length");
+    uint32_t n = 0;
+    JS_ToUint32(ctx, &n, lv);
+    JS_FreeValue(ctx, lv);
+    if (n > TGPU_SPU_MAX_BUFFERS) n = TGPU_SPU_MAX_BUFFERS;
+    desc.buf_count = n;
+    for (uint32_t i = 0; i < n; i++) {
+      JSValue el = JS_GetPropertyUint32(ctx, argv[1], i);
+      uint32_t bid = 0;
+      JS_ToUint32(ctx, &bid, el);
+      JS_FreeValue(ctx, el);
+      uint32_t cap = 0;
+      void *ptr = tgpu_rsx_buffer_ptr(g_rsx, bid, &cap);
+      if (!ptr) return JS_FALSE;
+      desc.buf_ptrs[i] = ptr;
+      desc.buf_bytes[i] = cap;
+    }
+  }
+
+  if (JS_IsArray(ctx, argv[2])) {
+    for (uint32_t i = 0; i < desc.buf_count; i++) {
+      JSValue el = JS_GetPropertyUint32(ctx, argv[2], i);
+      uint32_t fl = 0;
+      if (JS_IsNumber(el)) JS_ToUint32(ctx, &fl, el);
+      JS_FreeValue(ctx, el);
+      desc.buf_flags[i] = fl;
+    }
+  }
+
+  size_t plen = 0;
+  const float *pptr = (const float *)get_typed_bytes(ctx, argv[3], &plen, NULL);
+  if (pptr && plen >= 4u) {
+    desc.params = pptr;
+    desc.param_floats = (uint32_t)(plen / 4u);
+  }
+
+  JS_ToUint32(ctx, &desc.wg_x, argv[4]);
+  JS_ToUint32(ctx, &desc.wg_y, argv[5]);
+  JS_ToUint32(ctx, &desc.wg_z, argv[6]);
+  if (argc >= 8 && !JS_IsUndefined(argv[7])) JS_ToUint32(ctx, &desc.total_x, argv[7]);
+  if (argc >= 9 && !JS_IsUndefined(argv[8])) JS_ToUint32(ctx, &desc.total_y, argv[8]);
+  if (argc >= 10 && !JS_IsUndefined(argv[9])) JS_ToUint32(ctx, &desc.total_z, argv[9]);
+  if (argc >= 11 && !JS_IsUndefined(argv[10])) JS_ToUint32(ctx, &desc.wg_size_x, argv[10]);
+  if (argc >= 12 && !JS_IsUndefined(argv[11])) JS_ToUint32(ctx, &desc.wg_size_y, argv[11]);
+  if (argc >= 13 && !JS_IsUndefined(argv[12])) JS_ToUint32(ctx, &desc.wg_size_z, argv[12]);
+  if (argc >= 14 && !JS_IsUndefined(argv[13])) JS_ToUint32(ctx, &desc.write_elem_bytes, argv[13]);
+
+  return JS_NewBool(ctx, tgpu_spu_dispatch_generic(g_spu, &desc));
+}
+
 /* __tgpu.setRenderScale(mode: 0..3) */
 static JSValue js_set_render_scale(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -662,6 +777,12 @@ bool tgpu_js_install(JSContext *ctx, tgpu_rsx *rsx, tgpu_spu *spu) {
   JS_SetPropertyStr(ctx, mod, "createPipeline", JS_NewCFunction(ctx, js_create_pipeline, "createPipeline", 2));
   JS_SetPropertyStr(ctx, mod, "createBuffer", JS_NewCFunction(ctx, js_create_buffer, "createBuffer", 1));
   JS_SetPropertyStr(ctx, mod, "writeBuffer", JS_NewCFunction(ctx, js_write_buffer, "writeBuffer", 3));
+  JS_SetPropertyStr(ctx, mod, "readBuffer", JS_NewCFunction(ctx, js_read_compute_buffer, "readBuffer", 3));
+  JS_SetPropertyStr(ctx, mod, "createComputeBuffer", JS_NewCFunction(ctx, js_create_buffer, "createComputeBuffer", 1));
+  JS_SetPropertyStr(ctx, mod, "writeComputeBuffer", JS_NewCFunction(ctx, js_write_compute_buffer, "writeComputeBuffer", 3));
+  JS_SetPropertyStr(ctx, mod, "readComputeBuffer", JS_NewCFunction(ctx, js_read_compute_buffer, "readComputeBuffer", 3));
+  JS_SetPropertyStr(ctx, mod, "uploadComputeBufferToVertexBuffer", JS_NewCFunction(ctx, js_upload_compute_to_vbuf, "uploadComputeBufferToVertexBuffer", 4));
+  JS_SetPropertyStr(ctx, mod, "uploadComputeBufferToTexture", JS_NewCFunction(ctx, js_upload_compute_to_tex, "uploadComputeBufferToTexture", 5));
   JS_SetPropertyStr(ctx, mod, "createVertexBuffer", JS_NewCFunction(ctx, js_create_vertex_buffer, "createVertexBuffer", 1));
   JS_SetPropertyStr(ctx, mod, "updateVertexBuffer", JS_NewCFunction(ctx, js_update_vertex_buffer, "updateVertexBuffer", 3));
   JS_SetPropertyStr(ctx, mod, "createIndexBuffer", JS_NewCFunction(ctx, js_create_index_buffer, "createIndexBuffer", 2));
@@ -679,6 +800,7 @@ bool tgpu_js_install(JSContext *ctx, tgpu_rsx *rsx, tgpu_spu *spu) {
   JS_SetPropertyStr(ctx, mod, "setState", JS_NewCFunction(ctx, js_set_state, "setState", 1));
   JS_SetPropertyStr(ctx, mod, "syncGridToTexture", JS_NewCFunction(ctx, js_sync_grid_to_texture, "syncGridToTexture", 4));
   JS_SetPropertyStr(ctx, mod, "dispatchCompute", JS_NewCFunction(ctx, js_dispatch_compute, "dispatchCompute", 8));
+  JS_SetPropertyStr(ctx, mod, "dispatchComputeGeneric", JS_NewCFunction(ctx, js_dispatch_compute_generic, "dispatchComputeGeneric", 14));
   JS_SetPropertyStr(ctx, mod, "setRenderScale", JS_NewCFunction(ctx, js_set_render_scale, "setRenderScale", 1));
   JS_SetPropertyStr(ctx, mod, "beginFrame", JS_NewCFunction(ctx, js_begin_frame, "beginFrame", 4));
   JS_SetPropertyStr(ctx, mod, "draw", JS_NewCFunction(ctx, js_draw, "draw", 10));

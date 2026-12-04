@@ -198,6 +198,11 @@ class Parser {
 
   private expect(text: string): Token {
     const t = this.peek();
+    if (text === '>' && t.text === '>>') {
+      // Split '>>' into two '>' tokens for nested WGSL template types like array<atomic<u32>>
+      this.tokens[this.pos] = { kind: 'punct', text: '>', line: t.line, col: t.col + 1 };
+      return { kind: 'punct', text: '>', line: t.line, col: t.col };
+    }
     if (t.text !== text) {
       throw new Error(`WGSL parse error at ${t.line}:${t.col}: expected '${text}', got '${t.text}'`);
     }
@@ -293,6 +298,15 @@ class Parser {
       this.expect('f32');
       this.expect('>');
       return { kind: 'mat', cols: n, rows: n, scalar: 'f32' };
+    }
+    if (name === 'atomic') {
+      this.expect('<');
+      const inner = this.expectIdent();
+      this.expect('>');
+      if (inner !== 'u32' && inner !== 'i32') {
+        throw new Error(`Unsupported atomic scalar type '${inner}'`);
+      }
+      return { kind: 'atomic', scalar: inner };
     }
     if (name === 'array') {
       this.expect('<');
@@ -696,7 +710,7 @@ class Parser {
 
   private parseUnary(): Expr {
     const t = this.peek().text;
-    if (t === '-' || t === '!' || t === '~') {
+    if (t === '-' || t === '!' || t === '~' || t === '&') {
       this.next();
       return { kind: 'unary', op: t, operand: this.parseUnary() };
     }

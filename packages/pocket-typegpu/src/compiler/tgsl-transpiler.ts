@@ -35,6 +35,8 @@ export interface TgslTranspileOptions {
   vertexEntry?: string;
   /** Optional named fragmentFn variable to select when a file defines multiple fragment stages */
   fragmentEntry?: string;
+  /** Optional named computeFn variable to select when a file defines multiple compute kernels */
+  computeEntry?: string;
 }
 
 interface StructFieldInfo {
@@ -213,9 +215,15 @@ function mapTsTypeNode(node: ts.TypeNode | undefined, sf?: ts.SourceFile): strin
     'd.v2u': 'vec2u',
     'd.v3u': 'vec3u',
     'd.v4u': 'vec4u',
+    'd.v2i': 'vec2i',
+    'd.v3i': 'vec3i',
+    'd.v4i': 'vec4i',
     'd.vec2f': 'vec2f',
     'd.vec3f': 'vec3f',
     'd.vec4f': 'vec4f',
+    'd.vec2i': 'vec2i',
+    'd.vec3i': 'vec3i',
+    'd.vec4i': 'vec4i',
     'd.m2x2f': 'mat2x2f',
     'd.m3x3f': 'mat3x3f',
     'd.m4x4f': 'mat4x4f',
@@ -225,12 +233,18 @@ function mapTsTypeNode(node: ts.TypeNode | undefined, sf?: ts.SourceFile): strin
     v2f: 'vec2f',
     v3f: 'vec3f',
     v4f: 'vec4f',
+    v2i: 'vec2i',
+    v3i: 'vec3i',
+    v4i: 'vec4i',
     vec2f: 'vec2f',
     vec3f: 'vec3f',
     vec4f: 'vec4f',
     vec2u: 'vec2u',
     vec3u: 'vec3u',
     vec4u: 'vec4u',
+    vec2i: 'vec2i',
+    vec3i: 'vec3i',
+    vec4i: 'vec4i',
     mat2x2f: 'mat2x2f',
     mat3x3f: 'mat3x3f',
     mat4x4f: 'mat4x4f',
@@ -238,7 +252,11 @@ function mapTsTypeNode(node: ts.TypeNode | undefined, sf?: ts.SourceFile): strin
   return map[txt] ?? txt;
 }
 
-function mapSchemaExpr(expr: ts.Expression, sf?: ts.SourceFile): string {
+function mapSchemaExpr(
+  expr: ts.Expression,
+  sf?: ts.SourceFile,
+  evalNum?: (e: ts.Expression) => number | null,
+): string {
   const txt = (sf ? expr.getText(sf) : expr.getText()).trim();
   const direct: Record<string, string> = {
     'd.f32': 'f32',
@@ -251,6 +269,9 @@ function mapSchemaExpr(expr: ts.Expression, sf?: ts.SourceFile): string {
     'd.vec2u': 'vec2u',
     'd.vec3u': 'vec3u',
     'd.vec4u': 'vec4u',
+    'd.vec2i': 'vec2i',
+    'd.vec3i': 'vec3i',
+    'd.vec4i': 'vec4i',
     'd.mat2x2f': 'mat2x2f',
     'd.mat3x3f': 'mat3x3f',
     'd.mat4x4f': 'mat4x4f',
@@ -264,6 +285,9 @@ function mapSchemaExpr(expr: ts.Expression, sf?: ts.SourceFile): string {
     vec2u: 'vec2u',
     vec3u: 'vec3u',
     vec4u: 'vec4u',
+    vec2i: 'vec2i',
+    vec3i: 'vec3i',
+    vec4i: 'vec4i',
     mat2x2f: 'mat2x2f',
     mat3x3f: 'mat3x3f',
     mat4x4f: 'mat4x4f',
@@ -271,10 +295,16 @@ function mapSchemaExpr(expr: ts.Expression, sf?: ts.SourceFile): string {
   if (txt in direct) return direct[txt]!;
   if (ts.isCallExpression(expr)) {
     const callee = (sf ? expr.expression.getText(sf) : expr.expression.getText()).trim();
+    if ((callee === 'd.atomic' || callee === 'atomic') && expr.arguments[0]) {
+      const inner = mapSchemaExpr(expr.arguments[0], sf, evalNum);
+      return `atomic<${inner}>`;
+    }
     if ((callee === 'd.arrayOf' || callee === 'arrayOf') && expr.arguments[0]) {
-      const elem = mapSchemaExpr(expr.arguments[0], sf);
+      const elem = mapSchemaExpr(expr.arguments[0], sf, evalNum);
       if (expr.arguments[1]) {
-        return `array<${elem}, ${(sf ? expr.arguments[1].getText(sf) : expr.arguments[1].getText()).trim()}>`;
+        const n = evalNum ? evalNum(expr.arguments[1]) : null;
+        const lenStr = n !== null ? String(Math.trunc(n)) : (sf ? expr.arguments[1].getText(sf) : expr.arguments[1].getText()).trim();
+        return `array<${elem}, ${lenStr}>`;
       }
       return `array<${elem}>`;
     }
@@ -307,12 +337,13 @@ class TgslTranspiler {
   private readonly resolveImport?: (specifier: string) => string | undefined;
   private readonly selectedVertexEntry?: string;
   private readonly selectedFragmentEntry?: string;
+  private readonly selectedComputeEntry?: string;
 
   private readonly commonDecls: string[] = [];
   private readonly helperFns: string[] = [];
   private readonly vertexEntries = new Map<string, { decls: string[]; code: string }>();
   private readonly fragmentEntries = new Map<string, { decls: string[]; code: string }>();
-  private computeEntry?: { decls: string[]; code: string };
+  private readonly computeEntries = new Map<string, { decls: string[]; code: string }>();
   private nextBinding = 0;
 
   // Stage-specific resource declarations (uniforms/storages/textures)
@@ -327,6 +358,7 @@ class TgslTranspiler {
     this.resolveImport = options?.resolveImport;
     this.selectedVertexEntry = options?.vertexEntry;
     this.selectedFragmentEntry = options?.fragmentEntry;
+    this.selectedComputeEntry = options?.computeEntry;
     if (options?.constants) {
       for (const [k, v] of Object.entries(options.constants)) {
         if (typeof v === 'number') {
@@ -519,6 +551,27 @@ class TgslTranspiler {
     // Auto-inject built-in @typegpu/color or @typegpu/sdf helpers if called
     if (callee in STDLIB_REGISTRY) {
       this.markStdlibUsed(callee);
+    }
+
+    // WGSL atomic intrinsics: auto-prefix first arg with '&' pointer operator
+    if (
+      (callee === 'atomicAdd' ||
+        callee === 'atomicSub' ||
+        callee === 'atomicMax' ||
+        callee === 'atomicMin' ||
+        callee === 'atomicAnd' ||
+        callee === 'atomicOr' ||
+        callee === 'atomicXor' ||
+        callee === 'atomicExchange' ||
+        callee === 'atomicLoad' ||
+        callee === 'atomicStore' ||
+        callee === 'atomicCompareExchangeWeak') &&
+      args.length >= 1
+    ) {
+      const a0 = this.emitExpr(args[0]!);
+      const ptrArg = a0.startsWith('&') ? a0 : `&${a0}`;
+      const rest = args.slice(1).map((a) => this.emitExpr(a));
+      return `${callee}(${[ptrArg, ...rest].join(', ')})`;
     }
 
     // Special u32/i32/f32 literal casts
@@ -756,8 +809,41 @@ class TgslTranspiler {
     }
 
     if (stage === 'compute') {
-      const gidName = p0 && !destructured ? inputParamName : 'gid';
-      params.push(`@builtin(global_invocation_id) ${gidName}: vec3u`);
+      if (inExpr && ts.isObjectLiteralExpression(inExpr)) {
+        const inFields: string[] = [];
+        for (const prop of inExpr.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+          const fname = prop.name.getText(this.sf);
+          const raw = prop.initializer.getText(this.sf).trim();
+          let attr = '@builtin(global_invocation_id)';
+          let ftype = 'vec3u';
+          if (raw === 'd.builtin.localInvocationId') {
+            attr = '@builtin(local_invocation_id)';
+            ftype = 'vec3u';
+          } else if (raw === 'd.builtin.workgroupId') {
+            attr = '@builtin(workgroup_id)';
+            ftype = 'vec3u';
+          } else if (raw === 'd.builtin.localInvocationIndex') {
+            attr = '@builtin(local_invocation_index)';
+            ftype = 'u32';
+          } else if (raw === 'd.builtin.numWorkgroups') {
+            attr = '@builtin(num_workgroups)';
+            ftype = 'vec3u';
+          }
+          if (destructured) {
+            params.push(`${attr} ${fname}: ${ftype}`);
+          } else {
+            inFields.push(`  ${attr} ${fname}: ${ftype},`);
+          }
+        }
+        if (!destructured && inFields.length > 0) {
+          stageDecls.push(`struct ComputeIn {\n${inFields.join('\n')}\n};`);
+          params.push(`${inputParamName}: ComputeIn`);
+        }
+      } else {
+        const gidName = p0 && !destructured ? inputParamName : 'gid';
+        params.push(`@builtin(global_invocation_id) ${gidName}: vec3u`);
+      }
     } else if (inExpr && ts.isObjectLiteralExpression(inExpr)) {
       const inFields: string[] = [];
       let loc = 0;
@@ -830,7 +916,7 @@ class TgslTranspiler {
 
     if (stage === 'vertex') this.vertexEntries.set(varName, { decls: stageDecls, code });
     else if (stage === 'fragment') this.fragmentEntries.set(varName, { decls: stageDecls, code });
-    else this.computeEntry = { decls: stageDecls, code };
+    else this.computeEntries.set(varName, { decls: stageDecls, code });
   }
 
   private emitHelperFn(
@@ -977,10 +1063,18 @@ class TgslTranspiler {
 
             // tgpu.storage(d.arrayOf(T), 'read' | 'read_write')
             if (callee === 'tgpu.storage' && init.arguments[0]) {
-              const t = mapSchemaExpr(init.arguments[0], this.sf);
+              const t = mapSchemaExpr(init.arguments[0], this.sf, (e) => this.evalCompileTimeNumber(e));
               const mode = init.arguments[1] && ts.isStringLiteral(init.arguments[1]) ? init.arguments[1].text : 'read';
               const b = this.nextBinding++;
               this.stageResources.set(name, `@group(0) @binding(${b}) var<storage, ${mode}> ${name}: ${t};`);
+              this.resourceStage.set(name, 'compute');
+              continue;
+            }
+
+            // tgpu.workgroupVar(Schema)
+            if (callee === 'tgpu.workgroupVar' && init.arguments[0]) {
+              const t = mapSchemaExpr(init.arguments[0], this.sf, (e) => this.evalCompileTimeNumber(e));
+              this.stageResources.set(name, `var<workgroup> ${name}: ${t};`);
               this.resourceStage.set(name, 'compute');
               continue;
             }
@@ -1080,20 +1174,35 @@ class TgslTranspiler {
     }
     const allHelpers = [...stdlibFns, ...this.helperFns];
 
-    const resourcesFor = (stage: 'vertex' | 'fragment' | 'compute') => {
+    const resourcesFor = (
+      stage: 'vertex' | 'fragment' | 'compute',
+      entryCode?: string,
+      filterComputeByUse = false,
+    ) => {
       const out: string[] = [];
+      const searchable = entryCode ? `${allHelpers.join('\n')}\n${entryCode}` : '';
       for (const [k, decl] of this.stageResources) {
         const st = this.resourceStage.get(k);
-        if (st === 'all' || st === stage) out.push(decl);
+        if (st === 'all' || st === stage) {
+          if (filterComputeByUse && stage === 'compute' && entryCode) {
+            const re = new RegExp(`\\b${k}\\b`);
+            if (!re.test(searchable)) continue;
+          }
+          out.push(decl);
+        }
       }
       return out;
     };
 
-    const buildStage = (stage: 'vertex' | 'fragment' | 'compute', entry?: { decls: string[]; code: string }) => {
+    const buildStage = (
+      stage: 'vertex' | 'fragment' | 'compute',
+      entry?: { decls: string[]; code: string },
+      filterComputeByUse = false,
+    ) => {
       if (!entry) return undefined;
       return [
         ...this.commonDecls,
-        ...resourcesFor(stage),
+        ...resourcesFor(stage, entry.code, filterComputeByUse),
         ...entry.decls,
         ...allHelpers,
         entry.code,
@@ -1106,21 +1215,24 @@ class TgslTranspiler {
     const pickedFragment = this.selectedFragmentEntry
       ? this.fragmentEntries.get(this.selectedFragmentEntry)
       : this.fragmentEntries.values().next().value;
+    const pickedCompute = this.selectedComputeEntry
+      ? this.computeEntries.get(this.selectedComputeEntry)
+      : this.computeEntries.values().next().value;
 
     const vertexWgsl = buildStage('vertex', pickedVertex);
     const fragmentWgsl = buildStage('fragment', pickedFragment);
-    const computeWgsl = buildStage('compute', this.computeEntry);
+    const computeWgsl = buildStage('compute', pickedCompute, this.computeEntries.size > 1);
 
     const fullWgsl = [
       ...this.commonDecls,
       ...[...this.stageResources.values()],
       ...(pickedVertex?.decls ?? []),
       ...(pickedFragment?.decls ?? []),
-      ...(this.computeEntry?.decls ?? []),
+      ...(pickedCompute?.decls ?? []),
       ...allHelpers,
       pickedVertex?.code,
       pickedFragment?.code,
-      this.computeEntry?.code,
+      pickedCompute?.code,
     ]
       .filter(Boolean)
       .join('\n\n') + '\n';

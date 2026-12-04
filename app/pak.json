@@ -214,5 +214,37 @@
   {
     "key": "shaders/blur_composite.fpo",
     "file": "../generated/shaders/blur_composite.fpo"
+  },
+  {
+    "key": "shaders/matmul.vpo",
+    "file": "../generated/shaders/matmul.vpo"
+  },
+  {
+    "key": "shaders/matmul.fpo",
+    "file": "../generated/shaders/matmul.fpo"
+  },
+  {
+    "key": "shaders/gravity.vpo",
+    "file": "../generated/shaders/gravity.vpo"
+  },
+  {
+    "key": "shaders/gravity.fpo",
+    "file": "../generated/shaders/gravity.fpo"
+  },
+  {
+    "key": "shaders/confetti.vpo",
+    "file": "../generated/shaders/confetti.vpo"
+  },
+  {
+    "key": "shaders/confetti.fpo",
+    "file": "../generated/shaders/confetti.fpo"
+  },
+  {
+    "key": "shaders/fluid.vpo",
+    "file": "../generated/shaders/fluid.vpo"
+  },
+  {
+    "key": "shaders/fluid.fpo",
+    "file": "../generated/shaders/fluid.fpo"
   }
 ]

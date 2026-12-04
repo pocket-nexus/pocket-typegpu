@@ -7,6 +7,7 @@ export type ScalarType = 'f32' | 'i32' | 'u32' | 'bool';
 export type WgslType =
   | { kind: 'void' }
   | { kind: 'scalar'; scalar: ScalarType }
+  | { kind: 'atomic'; scalar: 'u32' | 'i32' }
   | { kind: 'vec'; size: 2 | 3 | 4; scalar: ScalarType }
   | { kind: 'mat'; cols: 2 | 3 | 4; rows: 2 | 3 | 4; scalar: 'f32' }
   | { kind: 'array'; elem: WgslType; length: number | null }
@@ -92,7 +93,7 @@ export type Expr =
   | { kind: 'number'; value: number; suffix?: 'f' | 'u' | 'i' }
   | { kind: 'bool'; value: boolean }
   | { kind: 'ident'; name: string }
-  | { kind: 'unary'; op: '-' | '!' | '~'; operand: Expr }
+  | { kind: 'unary'; op: '-' | '!' | '~' | '&'; operand: Expr }
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'call'; callee: string; typeArgs?: WgslType[]; args: Expr[] }
   | { kind: 'member'; object: Expr; property: string }
@@ -102,6 +103,7 @@ export function typeToString(t: WgslType): string {
   switch (t.kind) {
     case 'void': return 'void';
     case 'scalar': return t.scalar;
+    case 'atomic': return `atomic<${t.scalar}>`;
     case 'vec': return `vec${t.size}<${t.scalar}>`;
     case 'mat': return `mat${t.cols}x${t.rows}<${t.scalar}>`;
     case 'array': return t.length !== null ? `array<${typeToString(t.elem)}, ${t.length}>` : `array<${typeToString(t.elem)}>`;

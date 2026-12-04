@@ -11,6 +11,9 @@ export namespace d {
   export type v2u = any;
   export type v3u = any;
   export type v4u = any;
+  export type v2i = any;
+  export type v3i = any;
+  export type v4i = any;
   export type m2x2f = any;
   export type m3x3f = any;
   export type m4x4f = any;
@@ -19,12 +22,16 @@ export namespace d {
   export const u32: any = (v?: any) => v;
   export const i32: any = (v?: any) => v;
   export const bool: any = (v?: any) => v;
+  export const atomic: any = (t: any) => t;
   export const vec2f: any = (...a: any[]) => a;
   export const vec3f: any = (...a: any[]) => a;
   export const vec4f: any = (...a: any[]) => a;
   export const vec2u: any = (...a: any[]) => a;
   export const vec3u: any = (...a: any[]) => a;
   export const vec4u: any = (...a: any[]) => a;
+  export const vec2i: any = (...a: any[]) => a;
+  export const vec3i: any = (...a: any[]) => a;
+  export const vec4i: any = (...a: any[]) => a;
   export const mat2x2f: any = (...a: any[]) => a;
   export const mat3x3f: any = (...a: any[]) => a;
   export const mat4x4f: any = (...a: any[]) => a;
@@ -35,6 +42,10 @@ export namespace d {
     instanceIndex: 'instance_index',
     position: 'position',
     globalInvocationId: 'global_invocation_id',
+    localInvocationId: 'local_invocation_id',
+    localInvocationIndex: 'local_invocation_index',
+    workgroupId: 'workgroup_id',
+    numWorkgroups: 'num_workgroups',
   } as const;
 }
 
@@ -43,6 +54,7 @@ export const std: Record<string, any> = new Proxy({}, { get: () => (...a: any[])
 export const tgpu = {
   uniform: (_schema: any, _stage?: 'vertex' | 'fragment' | 'compute'): { $: any } => ({ $: {} }),
   storage: (_schema: any, _mode?: 'read' | 'read_write'): { $: any } => ({ $: [] }),
+  workgroupVar: (_schema: any): { $: any } => ({ $: [] }),
   texture2d: (): any => ({}),
   texture3d: (): any => ({}),
   textureCube: (): any => ({}),

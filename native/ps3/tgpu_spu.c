@@ -1,4 +1,4 @@
-/* PlayStation 3 Cell 6xSPU Compute Host Controller for pocket-typegpu. */
+/* PlayStation 3 Cell 6xSPU Universal Compute Host Controller for pocket-typegpu (M2.4). */
 #include "tgpu_spu.h"
 #include "tgpu_spu_protocol.h"
 #include <lv2/spu.h>
@@ -124,7 +124,6 @@ bool tgpu_spu_dispatch(tgpu_spu *s,
   uint64_t t0 = now_us();
   uint32_t seq = ++s->next_seq;
 
-  /* Partition work evenly across all 6 hardware Cell SPUs */
   uint32_t total_units =
     (kernel_id == TGPU_KERNEL_GOL_STEP || kernel_id == TGPU_KERNEL_SLIME_DIFFUSE) ? dim_y : elem_count;
   uint32_t n_spu = s->active_spus;
@@ -134,8 +133,6 @@ bool tgpu_spu_dispatch(tgpu_spu *s,
   uint32_t cursor = 0;
   for (uint32_t i = 0; i < n_spu; i++) {
     uint32_t span = base + (i < rem ? 1u : 0u);
-    /* For 1D boids, align slice starts to 16 bytes (sizeof(TriangleData)==16 already).
-     * For 2D GOL, each row is dim_x*4 bytes (128*4=512 bytes, 128-byte aligned!). */
     TgpuSpuJob j;
     memset(&j, 0, sizeof j);
     j.cmd = TGPU_SPU_CMD_RUN;
@@ -151,8 +148,8 @@ bool tgpu_spu_dispatch(tgpu_spu *s,
     j.elem_count = elem_count;
     j.elem_bytes = elem_bytes;
     if (uniform_bytes && uniform_size > 0) {
-      size_t copy_n = uniform_size > sizeof(j.uniforms) ? sizeof(j.uniforms) : uniform_size;
-      memcpy(j.uniforms, uniform_bytes, copy_n);
+      size_t copy_n = uniform_size > sizeof(j.params) ? sizeof(j.params) : uniform_size;
+      memcpy(j.params, uniform_bytes, copy_n);
     }
     j.done_seq = s->jobs[i].done_seq;
     j.seq = s->jobs[i].seq;
@@ -166,7 +163,6 @@ bool tgpu_spu_dispatch(tgpu_spu *s,
   }
   ppu_sync();
 
-  /* Wait for all 6 SPUs to complete DMA writeback */
   for (uint32_t i = 0; i < n_spu; i++) {
     while (s->jobs[i].done_seq != seq) {
       __asm__ volatile("" ::: "memory");
@@ -174,7 +170,6 @@ bool tgpu_spu_dispatch(tgpu_spu *s,
   }
   ppu_sync();
 
-  /* Scatter-deposit updated slime agents into the trail grid (race-free on PPU) */
   if (kernel_id == TGPU_KERNEL_SLIME_AGENTS && dim_x > 0) {
     uint32_t *grid = (uint32_t *)(uintptr_t)in_buf;
     const float *agents = (const float *)out_buf;
@@ -189,6 +184,100 @@ bool tgpu_spu_dispatch(tgpu_spu *s,
       }
     }
   }
+
+  uint64_t t1 = now_us();
+  s->stats.last_ms = (float)(t1 - t0) * 0.001f;
+  s->stats.total_dispatches++;
+  return true;
+}
+
+bool tgpu_spu_dispatch_generic(tgpu_spu *s, const TgpuSpuGenericDispatch *desc) {
+  if (!s || !s->group_started || s->active_spus == 0 || !desc) return false;
+  if (desc->buf_count > TGPU_SPU_MAX_BUFFERS) return false;
+
+  uint32_t wg_x = desc->wg_x ? desc->wg_x : 1u;
+  uint32_t wg_y = desc->wg_y ? desc->wg_y : 1u;
+  uint32_t wg_z = desc->wg_z ? desc->wg_z : 1u;
+  uint32_t wg_sx = desc->wg_size_x ? desc->wg_size_x : 64u;
+  uint32_t wg_sy = desc->wg_size_y ? desc->wg_size_y : 1u;
+  uint32_t wg_sz = desc->wg_size_z ? desc->wg_size_z : 1u;
+  uint32_t total_x = desc->total_x ? desc->total_x : wg_x * wg_sx;
+  uint32_t total_y = desc->total_y ? desc->total_y : wg_y * wg_sy;
+  uint32_t total_z = desc->total_z ? desc->total_z : wg_z * wg_sz;
+
+  uint32_t part_axis = (wg_z > 1u) ? 2u : ((wg_y > 1u) ? 1u : 0u);
+  uint32_t axis_wgs = (part_axis == 2u) ? wg_z : ((part_axis == 1u) ? wg_y : wg_x);
+  uint32_t items_per_step =
+    (part_axis == 2u) ? (total_x * total_y * wg_sz) : ((part_axis == 1u) ? (total_x * wg_sy) : wg_sx);
+  uint32_t elem_b = desc->write_elem_bytes ? desc->write_elem_bytes : 4u;
+  uint32_t step_bytes = items_per_step * elem_b;
+
+  /* Enforce 16-byte MFC DMA slice alignment on every SPU boundary */
+  uint32_t wg_align = 1u;
+  if ((step_bytes & 15u) != 0u) {
+    if (((step_bytes * 2u) & 15u) == 0u) wg_align = 2u;
+    else wg_align = 4u;
+  }
+
+  uint64_t t0 = now_us();
+  uint32_t seq = ++s->next_seq;
+  uint32_t n_spu = s->active_spus;
+
+  uint32_t aligned_chunks = (axis_wgs + wg_align - 1u) / wg_align;
+  uint32_t base_c = aligned_chunks / n_spu;
+  uint32_t rem_c = aligned_chunks % n_spu;
+
+  uint32_t cursor = 0u;
+  for (uint32_t i = 0; i < n_spu; i++) {
+    uint32_t span = (base_c + (i < rem_c ? 1u : 0u)) * wg_align;
+    uint32_t w_start = cursor;
+    uint32_t w_end = cursor + span;
+    if (w_start > axis_wgs) w_start = axis_wgs;
+    if (w_end > axis_wgs) w_end = axis_wgs;
+    cursor = w_end;
+
+    TgpuSpuJob j;
+    memset(&j, 0, sizeof j);
+    j.cmd = TGPU_SPU_CMD_DISPATCH_GENERIC;
+    j.kernel_id = desc->kernel_id;
+    j.wg_x = wg_x;
+    j.wg_y = wg_y;
+    j.wg_z = wg_z;
+    j.total_x = total_x;
+    j.total_y = total_y;
+    j.total_z = total_z;
+    j.spu_id = i;
+    j.num_spus = n_spu;
+    j.wg_start = w_start;
+    j.wg_end = w_end;
+    j.part_axis = part_axis;
+    j.buf_count = desc->buf_count;
+    for (uint32_t b = 0; b < desc->buf_count; b++) {
+      j.buf_ea[b] = (uint32_t)(uintptr_t)desc->buf_ptrs[b];
+      j.buf_bytes[b] = desc->buf_bytes[b];
+      j.buf_flags[b] = desc->buf_flags[b];
+    }
+    if (desc->params && desc->param_floats > 0u) {
+      uint32_t n = desc->param_floats > TGPU_SPU_MAX_UNIFORMS ? TGPU_SPU_MAX_UNIFORMS : desc->param_floats;
+      memcpy(j.params, desc->params, (size_t)n * sizeof(float));
+    }
+    j.done_seq = s->jobs[i].done_seq;
+    j.seq = s->jobs[i].seq;
+    memcpy((void *)&s->jobs[i], &j, sizeof j);
+  }
+
+  ppu_sync();
+  for (uint32_t i = 0; i < n_spu; i++) {
+    s->jobs[i].seq = seq;
+  }
+  ppu_sync();
+
+  for (uint32_t i = 0; i < n_spu; i++) {
+    while (s->jobs[i].done_seq != seq) {
+      __asm__ volatile("" ::: "memory");
+    }
+  }
+  ppu_sync();
 
   uint64_t t1 = now_us();
   s->stats.last_ms = (float)(t1 - t0) * 0.001f;

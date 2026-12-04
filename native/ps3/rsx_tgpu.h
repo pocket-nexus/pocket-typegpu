@@ -8,11 +8,11 @@
 
 typedef struct tgpu_rsx tgpu_rsx;
 
-#define TGPU_MAX_PIPELINES      64u
-#define TGPU_MAX_BUFFERS        64u
-#define TGPU_MAX_VBUFS          32u
-#define TGPU_MAX_IBUFS          32u
-#define TGPU_MAX_TEXTURES       32u
+#define TGPU_MAX_PIPELINES      96u
+#define TGPU_MAX_BUFFERS        128u
+#define TGPU_MAX_VBUFS          64u
+#define TGPU_MAX_IBUFS          64u
+#define TGPU_MAX_TEXTURES       64u
 #define TGPU_MAX_USER_RTTS      8u
 #define TGPU_MAX_CONST_SLOTS    24u
 #define TGPU_MAX_CMDS           128u
@@ -143,6 +143,12 @@ bool tgpu_rsx_upload_texture_rgba(tgpu_rsx *eng, uint32_t tex_id,
                                   const uint8_t *rgba, uint32_t len);
 bool tgpu_rsx_sync_u32_grid_to_texture(tgpu_rsx *eng, uint32_t tex_id, uint32_t buf_id,
                                        uint32_t width, uint32_t height);
+/* Fast C bridge: copy main-RAM SPU compute buffer into RSX VRAM vertex buffer or 2D texture.
+ * mode: 0=u32 gray, 1=f32 heatmap, 2=vec4f RGBA, 3=u32 packed RGBA8888. */
+bool tgpu_rsx_upload_buffer_to_vbuf(tgpu_rsx *eng, uint32_t buf_id, uint32_t vbuf_id,
+                                    uint32_t byte_offset, uint32_t byte_len);
+bool tgpu_rsx_upload_buffer_to_texture(tgpu_rsx *eng, uint32_t buf_id, uint32_t tex_id,
+                                       uint32_t width, uint32_t height, uint32_t mode);
 
 /* Hardware RSX CubeMap (6 contiguous size*size RGBA8 faces: +X, -X, +Y, -Y, +Z, -Z; size power-of-2). */
 uint32_t tgpu_rsx_create_cube_texture(tgpu_rsx *eng, uint32_t size,

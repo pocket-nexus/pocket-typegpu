@@ -1,9 +1,12 @@
 /**
- * Live interactive runners for all 22 ported Official TypeGPU Examples on PS3 (M2.3).
+ * Live interactive runners for all 26 ported Official TypeGPU Examples on PS3 (M2.4).
  */
 
 import {
   d,
+  TGPU_BUF_FLAG_READ,
+  TGPU_BUF_FLAG_SLICE,
+  TGPU_BUF_FLAG_WRITE,
   type CompiledPipelineInfo,
   type PocketTgpuCubeTexture,
   type PocketTgpuRoot,
@@ -2161,6 +2164,639 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // -------------------------------------------------------------------------
+  // 23. algorithms/matrix-multiplication — 6xSPU 8x8 Tiled MatMul + buffer.read() Verify
+  // -------------------------------------------------------------------------
+  const matmulRenderPipe = root.createRenderPipeline('matmul');
+  const matmulComputePipe = root.createGuardedComputePipeline('matmul_tiled');
+
+  const matA32 = root.createBuffer(32 * 32 * 4, undefined, 'f32');
+  const matB32 = root.createBuffer(32 * 32 * 4, undefined, 'f32');
+  const matC32 = root.createBuffer(32 * 32 * 4, undefined, 'f32');
+  const matA64 = root.createBuffer(64 * 64 * 4, undefined, 'f32');
+  const matB64 = root.createBuffer(64 * 64 * 4, undefined, 'f32');
+  const matC64 = root.createBuffer(64 * 64 * 4, undefined, 'f32');
+
+  const texA32 = root.createTexture({ size: [32, 32], linear: false, repeat: false });
+  const texB32 = root.createTexture({ size: [32, 32], linear: false, repeat: false });
+  const texC32 = root.createTexture({ size: [32, 32], linear: false, repeat: false });
+  const texA64 = root.createTexture({ size: [64, 64], linear: false, repeat: false });
+  const texB64 = root.createTexture({ size: [64, 64], linear: false, repeat: false });
+  const texC64 = root.createTexture({ size: [64, 64], linear: false, repeat: false });
+
+  const matmulParamsU32 = new Uint32Array(4);
+  const matmulFpU = root.createUniform({ aspect: ASPECT, matSize: 64, time: 0, verifiedOk: 1.0 });
+
+  let mmUse64 = true;
+  let mmSeed = 1337;
+  let mmMaxErr = 0.0;
+  let mmVerified = true;
+  let mmTime = 0;
+
+  const mmRand = () => {
+    mmSeed = (mmSeed * 1664525 + 1013904223) >>> 0;
+    return (mmSeed / 0xffffffff) * 2.0 - 1.0;
+  };
+
+  const runMatMulAndVerify = () => {
+    const n = mmUse64 ? 64 : 32;
+    const total = n * n;
+    const hostA = new Float32Array(total);
+    const hostB = new Float32Array(total);
+    const freq = (Math.PI * 4.0) / n;
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        // Structured harmonic pattern + random perturbation for visually crisp heatmaps + nontrivial math
+        const waveA = Math.sin(r * freq + mmSeed * 0.001) * Math.cos(c * freq * 0.5);
+        const waveB = Math.cos((r - c) * freq * 0.75);
+        hostA[r * n + c] = waveA * 0.65 + mmRand() * 0.35;
+        hostB[r * n + c] = waveB * 0.65 + mmRand() * 0.35;
+      }
+    }
+
+    const bufA = mmUse64 ? matA64 : matA32;
+    const bufB = mmUse64 ? matB64 : matB32;
+    const bufC = mmUse64 ? matC64 : matC32;
+    const tA = mmUse64 ? texA64 : texA32;
+    const tB = mmUse64 ? texB64 : texB32;
+    const tC = mmUse64 ? texC64 : texC32;
+
+    bufA.write(hostA);
+    bufB.write(hostB);
+    matmulParamsU32[0] = n;
+    matmulParamsU32[1] = 0;
+    matmulParamsU32[2] = 0;
+    matmulParamsU32[3] = 0;
+
+    // Execute 8x8 workgroupVar + workgroupBarrier tiled MatMul across all 6 Cell SPUs
+    matmulComputePipe.dispatchWorkgroups(n / 8, n / 8, 1, {
+      buffers: [bufA, bufB, bufC],
+      params: matmulParamsU32,
+      totalX: n,
+      totalY: n,
+    });
+
+    // Read back GPU result buffer via buffer.read() and verify EVERY element against CPU reference!
+    const gpuC = bufC.read('f32') as Float32Array;
+    let maxErr = 0.0;
+    for (let r = 0; r < n; r++) {
+      const rowOff = r * n;
+      for (let c = 0; c < n; c++) {
+        let sum = 0.0;
+        for (let k = 0; k < n; k++) {
+          sum += hostA[rowOff + k]! * hostB[k * n + c]!;
+        }
+        const err = Math.abs((gpuC[rowOff + c] ?? 0) - sum);
+        if (err > maxErr) maxErr = err;
+      }
+    }
+    mmMaxErr = maxErr;
+    mmVerified = maxErr < 1e-3;
+
+    bufA.uploadToTexture(tA, 'f32-heatmap', n, n);
+    bufB.uploadToTexture(tB, 'f32-heatmap', n, n);
+    bufC.uploadToTexture(tC, 'f32-heatmap', n, n);
+  };
+
+  runMatMulAndVerify();
+
+  const matmulExample: RunningExample = {
+    id: 'matrix-multiplication',
+    shortName: '23 MatMul',
+    title: 'Tiled MatMul (algorithms/matrix-multiplication)',
+    officialPath: 'algorithms/matrix-multiplication',
+    pipelineBadge: '6xSPU WG-TILED',
+    description: '6xSPU 8x8 workgroupVar tiled C=A*B + buffer.read() CPU verify',
+    defaultScale: '1080p',
+    usesSpu: true,
+    getPipelineInfo: () => matmulRenderPipe.info,
+    getStatusLine: () =>
+      `${mmUse64 ? '64x64' : '32x32'} | ERR ${mmMaxErr.toFixed(4)} | ${mmVerified ? 'VERIFIED OK' : 'MISMATCH'}`,
+    getControlsHint: '[X] Randomize & Verify  [SQR] 32x32 / 64x64',
+    stepAndRender(inp) {
+      mmTime = (mmTime + inp.dt) % 1000;
+      if (inp.pressed.cross) {
+        mmSeed = (mmSeed + 7919) >>> 0;
+        runMatMulAndVerify();
+      }
+      if (inp.pressed.square) {
+        mmUse64 = !mmUse64;
+        runMatMulAndVerify();
+      }
+
+      // Keep live 6xSPU telemetry active every frame
+      const n = mmUse64 ? 64 : 32;
+      matmulParamsU32[0] = n;
+      matmulComputePipe.dispatchWorkgroups(n / 8, n / 8, 1, {
+        buffers: mmUse64 ? [matA64, matB64, matC64] : [matA32, matB32, matC32],
+        params: matmulParamsU32,
+        totalX: n,
+        totalY: n,
+      });
+
+      matmulFpU.patch({
+        aspect: ASPECT,
+        matSize: n,
+        time: mmTime,
+        verifiedOk: mmVerified ? 1.0 : 0.0,
+      });
+
+      root.beginFrame([0.025, 0.04, 0.085, 1.0]);
+      matmulRenderPipe
+        .withUniforms({ fp: matmulFpU })
+        .withTexture(mmUse64 ? texA64 : texA32, 0)
+        .withTexture(mmUse64 ? texB64 : texB32, 1)
+        .withTexture(mmUse64 ? texC64 : texC32, 2)
+        .draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 24. simulation/gravity — 6xSPU 320-Body 3D N-Body Orbital Gravity + RSX Glow
+  // -------------------------------------------------------------------------
+  const GRAV_COUNT = 320;
+  const gravRenderPipe = root.createRenderPipeline('gravity', {
+    depthTest: false,
+    depthWrite: false,
+    blend: 'additive',
+    cullMode: 'none',
+  });
+  const gravComputePipe = root.createGuardedComputePipeline('gravity_step');
+
+  const gravBodiesA = root.createBuffer(GRAV_COUNT * 32, undefined, 'f32');
+  const gravBodiesB = root.createBuffer(GRAV_COUNT * 32, undefined, 'f32');
+  const gravVertsCpu = root.createBuffer(GRAV_COUNT * 4 * 32, undefined, 'f32');
+  const gravVramVb = root.createVertexBuffer(new Float32Array(GRAV_COUNT * 4 * 8));
+
+  const gravIndices = new Uint16Array(GRAV_COUNT * 6);
+  for (let i = 0; i < GRAV_COUNT; i++) {
+    const v0 = i * 4;
+    const o = i * 6;
+    gravIndices[o + 0] = v0 + 0;
+    gravIndices[o + 1] = v0 + 1;
+    gravIndices[o + 2] = v0 + 2;
+    gravIndices[o + 3] = v0 + 0;
+    gravIndices[o + 4] = v0 + 2;
+    gravIndices[o + 5] = v0 + 3;
+  }
+  const gravIbuf = root.createIndexBuffer(gravIndices);
+  const quad32Layout: VertexLayoutDescriptor = {
+    stride: 32,
+    attribs: [
+      { vreg: 0, comps: 4, type: 'f32', offset: 0 },
+      { vreg: 1, comps: 4, type: 'f32', offset: 16 },
+    ],
+  };
+
+  const gravVpU = root.createUniform({ mvp: mat4Identity() });
+  const gravParamBuf = new ArrayBuffer(16 * 4);
+  const gravParamU32 = new Uint32Array(gravParamBuf);
+  const gravParamF32 = new Float32Array(gravParamBuf);
+  const gravPresetNames = ['SOLAR RING', 'BINARY STARS', 'GALAXY MERGE'] as const;
+
+  let gravPreset = 0;
+  let gravPaused = false;
+  let gravPing = false;
+  let gravYaw = 0.45;
+  let gravPitch = 0.48;
+
+  const initGravityPreset = (preset: number) => {
+    const data = new Float32Array(GRAV_COUNT * 8);
+    let seed = 4242 + preset * 997;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+    const setBody = (
+      i: number,
+      px: number, py: number, pz: number, mass: number,
+      vx: number, vy: number, vz: number, hue: number,
+    ) => {
+      const o = i * 8;
+      data[o + 0] = px; data[o + 1] = py; data[o + 2] = pz; data[o + 3] = mass;
+      data[o + 4] = vx; data[o + 5] = vy; data[o + 6] = vz; data[o + 7] = hue;
+    };
+    const G = 0.35;
+
+    if (preset === 0) {
+      // Solar Ring: massive glowing central star + Keplerian 3D ring
+      const starMass = 58.0;
+      setBody(0, 0, 0, 0, starMass, 0, 0, 0, 0.12);
+      for (let i = 1; i < GRAV_COUNT; i++) {
+        const ang = rnd() * Math.PI * 2.0;
+        const r = 1.6 + Math.pow(rnd(), 0.72) * 5.2;
+        const y = (rnd() - 0.5) * 0.42 * (1.0 + r * 0.12);
+        const speed = Math.sqrt((G * starMass) / r) * (0.96 + rnd() * 0.08);
+        const m = 0.15 + Math.pow(rnd(), 3.0) * 1.6;
+        const hue = 0.08 + (r / 7.0) * 0.62;
+        setBody(
+          i,
+          Math.cos(ang) * r, y, Math.sin(ang) * r, m,
+          -Math.sin(ang) * speed, (rnd() - 0.5) * 0.08, Math.cos(ang) * speed, hue,
+        );
+      }
+    } else if (preset === 1) {
+      // Binary Stars orbiting each other + circumbinary planets
+      const mStar = 36.0;
+      const sep = 1.35;
+      const vBin = Math.sqrt((G * mStar) / (4.0 * sep));
+      setBody(0, -sep, 0, 0, mStar, 0, 0, -vBin, 0.08);
+      setBody(1, sep, 0, 0, mStar, 0, 0, vBin, 0.58);
+      for (let i = 2; i < GRAV_COUNT; i++) {
+        const ang = rnd() * Math.PI * 2.0;
+        const r = 2.8 + rnd() * 4.4;
+        const y = (rnd() - 0.5) * 0.55;
+        const speed = Math.sqrt((G * mStar * 2.0) / r) * (0.95 + rnd() * 0.1);
+        const m = 0.15 + rnd() * 0.7;
+        setBody(
+          i,
+          Math.cos(ang) * r, y, Math.sin(ang) * r, m,
+          -Math.sin(ang) * speed, (rnd() - 0.5) * 0.12, Math.cos(ang) * speed, 0.48 + rnd() * 0.45,
+        );
+      }
+    } else {
+      // Galaxy Merge: two tilted orbiting star clusters approaching each other
+      const coreMass = 32.0;
+      setBody(0, -2.5, 0.35, -0.8, coreMass, 0.55, -0.05, 0.42, 0.10);
+      setBody(1, 2.5, -0.35, 0.8, coreMass, -0.55, 0.05, -0.42, 0.60);
+      for (let i = 2; i < GRAV_COUNT; i++) {
+        const gIdx = i & 1;
+        const cx = gIdx === 0 ? -2.5 : 2.5;
+        const cy = gIdx === 0 ? 0.35 : -0.35;
+        const cz = gIdx === 0 ? -0.8 : 0.8;
+        const cvx = gIdx === 0 ? 0.55 : -0.55;
+        const cvz = gIdx === 0 ? 0.42 : -0.42;
+        const ang = rnd() * Math.PI * 2.0;
+        const r = 0.65 + Math.pow(rnd(), 0.75) * 2.6;
+        const spd = Math.sqrt((G * coreMass) / r);
+        const tilt = gIdx === 0 ? 0.35 : -0.38;
+        const lx = Math.cos(ang) * r;
+        const lz = Math.sin(ang) * r;
+        const ly = lz * Math.sin(tilt) + (rnd() - 0.5) * 0.25;
+        const lvx = -Math.sin(ang) * spd;
+        const lvz = Math.cos(ang) * spd;
+        const lvy = lvz * Math.sin(tilt);
+        setBody(
+          i,
+          cx + lx, cy + ly, cz + lz * Math.cos(tilt), 0.18 + rnd() * 0.4,
+          cvx + lvx, lvy, cvz + lvz * Math.cos(tilt), gIdx === 0 ? 0.06 + rnd() * 0.16 : 0.54 + rnd() * 0.22,
+        );
+      }
+    }
+    gravBodiesA.write(data);
+    gravBodiesB.write(data);
+    gravPing = false;
+  };
+  initGravityPreset(0);
+
+  const gravProj = mat4Perspective((48 * Math.PI) / 180, ASPECT, 0.2, 60.0);
+
+  const gravityExample: RunningExample = {
+    id: 'gravity',
+    shortName: '24 Gravity',
+    title: 'N-Body 3D Gravity (simulation/gravity)',
+    officialPath: 'simulation/gravity',
+    pipelineBadge: '6xSPU N-BODY 3D',
+    description: '6xSPU 320-body 3D N-body orbital gravity + RSX additive glow',
+    defaultScale: '1080p',
+    usesSpu: true,
+    getPipelineInfo: () => gravRenderPipe.info,
+    getStatusLine: () =>
+      `${gravPresetNames[gravPreset]!} | ${GRAV_COUNT} BODIES${gravPaused ? ' [PAUSED]' : ''}`,
+    getControlsHint: '[L-Stick] Orbit 3D  [X] Preset  [SQR] Pause',
+    stepAndRender(inp) {
+      if (inp.pressed.cross) {
+        gravPreset = (gravPreset + 1) % 3;
+        initGravityPreset(gravPreset);
+      }
+      if (inp.pressed.square) gravPaused = !gravPaused;
+
+      gravYaw += (inp.lx !== 0 ? inp.lx * 1.9 : 0.18) * inp.dt;
+      gravPitch = Math.max(-1.15, Math.min(1.25, gravPitch - inp.ly * 1.5 * inp.dt));
+
+      const camDist = 11.5;
+      const ex = Math.cos(gravPitch) * Math.sin(gravYaw) * camDist;
+      const ey = Math.sin(gravPitch) * camDist;
+      const ez = Math.cos(gravPitch) * Math.cos(gravYaw) * camDist;
+      const view = mat4LookAt([ex, ey, ez], [0, 0, 0], [0, 1, 0]);
+      const mvp = mat4Mul(gravProj, view);
+
+      // Extract camera right & up basis vectors from view matrix rows 0 & 1 (column-major)
+      const camRightX = view[0]!, camRightY = view[4]!, camRightZ = view[8]!;
+      const camUpX = view[1]!, camUpY = view[5]!, camUpZ = view[9]!;
+
+      gravParamU32[0] = GRAV_COUNT;
+      gravParamU32[1] = gravPaused ? 1 : 0;
+      gravParamF32[2] = Math.min(inp.dt, 0.022);
+      gravParamF32[3] = 0.28;
+      gravParamF32[4] = camRightX;
+      gravParamF32[5] = camRightY;
+      gravParamF32[6] = camRightZ;
+      gravParamF32[7] = 0.35;
+      gravParamF32[8] = camUpX;
+      gravParamF32[9] = camUpY;
+      gravParamF32[10] = camUpZ;
+      gravParamF32[11] = 1.0;
+
+      const srcBuf = gravPing ? gravBodiesB : gravBodiesA;
+      const dstBuf = gravPing ? gravBodiesA : gravBodiesB;
+      gravComputePipe.dispatchWorkgroups(GRAV_COUNT / 64, 1, 1, {
+        buffers: [srcBuf, dstBuf, gravVertsCpu],
+        params: gravParamF32,
+        totalX: GRAV_COUNT,
+      });
+      if (!gravPaused) gravPing = !gravPing;
+
+      gravVertsCpu.uploadToVertexBuffer(gravVramVb);
+      gravVpU.patch({ mvp });
+
+      root.beginFrame([0.01, 0.015, 0.038, 1.0]);
+      gravRenderPipe
+        .withUniforms({ vp: gravVpU })
+        .withVertexLayout(quad32Layout, gravVramVb)
+        .withIndexBuffer(gravIbuf)
+        .drawIndexed(GRAV_COUNT * 6);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 25. simulation/confetti — 6xSPU 512 Tumbling 3D Confetti Ribbons + RSX Shimmer
+  // -------------------------------------------------------------------------
+  const CONF_COUNT = 512;
+  const confRenderPipe = root.createRenderPipeline('confetti', {
+    depthTest: true,
+    depthWrite: true,
+    cullMode: 'none',
+    blend: 'none',
+  });
+  const confComputePipe = root.createGuardedComputePipeline('confetti_step');
+
+  const confParticlesBuf = root.createBuffer(CONF_COUNT * 64, undefined, 'f32');
+  const confVertsCpu = root.createBuffer(CONF_COUNT * 4 * 32, undefined, 'f32');
+  const confVramVb = root.createVertexBuffer(new Float32Array(CONF_COUNT * 4 * 8));
+
+  const confIndices = new Uint16Array(CONF_COUNT * 6);
+  for (let i = 0; i < CONF_COUNT; i++) {
+    const v0 = i * 4;
+    const o = i * 6;
+    confIndices[o + 0] = v0 + 0;
+    confIndices[o + 1] = v0 + 1;
+    confIndices[o + 2] = v0 + 2;
+    confIndices[o + 3] = v0 + 0;
+    confIndices[o + 4] = v0 + 2;
+    confIndices[o + 5] = v0 + 3;
+  }
+  const confIbuf = root.createIndexBuffer(confIndices);
+
+  // Seed initial vibrant 3D confetti cloud filling the 1080p viewport immediately on entry
+  {
+    const initP = new Float32Array(CONF_COUNT * 16);
+    let s = 9001;
+    const rnd = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 0xffffffff;
+    };
+    for (let i = 0; i < CONF_COUNT; i++) {
+      const o = i * 16;
+      initP[o + 0] = (rnd() - 0.5) * 6.0;
+      initP[o + 1] = (rnd() - 0.5) * 4.4;
+      initP[o + 2] = (rnd() - 0.5) * 2.4;
+      initP[o + 3] = rnd() * Math.PI * 2;
+      initP[o + 4] = (rnd() - 0.5) * 1.4;
+      initP[o + 5] = -0.35 - rnd() * 0.9;
+      initP[o + 6] = (rnd() - 0.5) * 0.8;
+      initP[o + 7] = 2.8 + rnd() * 4.6;
+      initP[o + 8] = rnd() * 6.28;
+      initP[o + 9] = rnd() * 6.28;
+      initP[o + 10] = rnd() * 6.28;
+      initP[o + 11] = 0.075 + rnd() * 0.055;
+      initP[o + 12] = 1.0; initP[o + 13] = 0.8; initP[o + 14] = 0.2;
+      initP[o + 15] = rnd();
+    }
+    confParticlesBuf.write(initP);
+  }
+
+  const confProj = mat4Perspective((46 * Math.PI) / 180, ASPECT, 0.2, 30.0);
+  const confView = mat4LookAt([0, 0.15, 5.4], [0, 0, 0], [0, 1, 0]);
+  const confMvp = mat4Mul(confProj, confView);
+  const confVpU = root.createUniform({ mvp: confMvp });
+
+  const confParamBuf = new ArrayBuffer(8 * 4);
+  const confParamU32 = new Uint32Array(confParamBuf);
+  const confParamF32 = new Float32Array(confParamBuf);
+  const confThemeNames = ['PARTY', 'GOLD', 'NEON'] as const;
+
+  let confTheme = 0;
+  let confWindX = 0.25;
+  let confTime = 0;
+  let confFrame = 1;
+  let confBurst = 0;
+
+  const confettiExample: RunningExample = {
+    id: 'confetti',
+    shortName: '25 Confetti',
+    title: '3D Confetti Physics (simulation/confetti)',
+    officialPath: 'simulation/confetti',
+    pipelineBadge: '6xSPU 3D PARTICLES',
+    description: '6xSPU 512 tumbling 3D confetti ribbons + RSX metallic shimmer',
+    defaultScale: '1080p',
+    usesSpu: true,
+    getPipelineInfo: () => confRenderPipe.info,
+    getStatusLine: () =>
+      `${CONF_COUNT} RIBBONS | ${confThemeNames[confTheme]!} | WIND ${confWindX >= 0 ? '+' : ''}${confWindX.toFixed(1)}`,
+    getControlsHint: '[X] Burst Cannon  [D-Pad L/R] Wind  [SQR] Theme',
+    stepAndRender(inp) {
+      confTime = (confTime + inp.dt) % 1000;
+      confFrame++;
+      if (inp.pressed.cross) confBurst = 1;
+      if (inp.pressed.square) confTheme = (confTheme + 1) % 3;
+      if (inp.held.left || inp.pressed.left) confWindX = Math.max(-3.5, confWindX - inp.dt * 2.6);
+      if (inp.held.right || inp.pressed.right) confWindX = Math.min(3.5, confWindX + inp.dt * 2.6);
+
+      confParamU32[0] = CONF_COUNT;
+      confParamU32[1] = confBurst;
+      confParamU32[2] = confTheme;
+      confParamU32[3] = confFrame;
+      confParamF32[4] = Math.min(inp.dt, 0.03);
+      confParamF32[5] = confTime;
+      confParamF32[6] = confWindX;
+      confParamF32[7] = 1.65;
+      confBurst = 0;
+
+      // particles = in-place read+write slice (flags=7); vertsOut = write-only slice (flags=6)
+      confComputePipe.dispatchWorkgroups(CONF_COUNT / 64, 1, 1, {
+        buffers: [confParticlesBuf, confVertsCpu],
+        flags: [
+          TGPU_BUF_FLAG_READ | TGPU_BUF_FLAG_WRITE | TGPU_BUF_FLAG_SLICE,
+          TGPU_BUF_FLAG_WRITE | TGPU_BUF_FLAG_SLICE,
+        ],
+        params: confParamF32,
+        totalX: CONF_COUNT,
+      });
+
+      confVertsCpu.uploadToVertexBuffer(confVramVb);
+      confVpU.patch({ mvp: confMvp });
+
+      root.beginFrame([0.045, 0.055, 0.11, 1.0]);
+      confRenderPipe
+        .withUniforms({ vp: confVpU })
+        .withVertexLayout(quad32Layout, confVramVb)
+        .withIndexBuffer(confIbuf)
+        .drawIndexed(CONF_COUNT * 6);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 26. simulation/fluid-double-buffering — 6xSPU 64x64 5-Pass Navier-Stokes Fluid
+  // -------------------------------------------------------------------------
+  const FLUID_N = 64;
+  const FLUID_WGS = FLUID_N / 8;
+  const fluidRenderPipe = root.createRenderPipeline('fluid');
+  const fluidAdvectVelPipe = root.createGuardedComputePipeline('fluid_advect_vel');
+  const fluidDivPipe = root.createGuardedComputePipeline('fluid_divergence');
+  const fluidPresPipe = root.createGuardedComputePipeline('fluid_pressure');
+  const fluidProjPipe = root.createGuardedComputePipeline('fluid_project');
+  const fluidAdvectDyePipe = root.createGuardedComputePipeline('fluid_advect_dye');
+
+  const flVelA = root.createBuffer(FLUID_N * FLUID_N * 8, undefined, 'f32');
+  const flVelB = root.createBuffer(FLUID_N * FLUID_N * 8, undefined, 'f32');
+  const flDiv = root.createBuffer(FLUID_N * FLUID_N * 4, undefined, 'f32');
+  const flPresA = root.createBuffer(FLUID_N * FLUID_N * 4, undefined, 'f32');
+  const flPresB = root.createBuffer(FLUID_N * FLUID_N * 4, undefined, 'f32');
+  const flDyeA = root.createBuffer(FLUID_N * FLUID_N * 16, undefined, 'f32');
+  const flDyeB = root.createBuffer(FLUID_N * FLUID_N * 16, undefined, 'f32');
+  const flTex = root.createTexture({ size: [FLUID_N, FLUID_N], linear: true, repeat: false });
+
+  const flParamBuf = new ArrayBuffer(12 * 4);
+  const flParamU32 = new Uint32Array(flParamBuf);
+  const flParamF32 = new Float32Array(flParamBuf);
+  const flFpU = root.createUniform({ aspect: ASPECT, palette: 0, stirX: 0.5, stirY: 0.5 });
+  const flPaletteNames = ['NEBULA', 'MAGMA', 'OCEAN'] as const;
+
+  let flPalette = 0;
+  let flTime = 0;
+  let flStirX = 0.5;
+  let flStirY = 0.5;
+  let flBurst = 0;
+  let flDyePing = false;
+  let flPrewarmed = false;
+
+  const stepFluidOnce = (dt: number, stirActive: number, stirVx: number, stirVy: number, burst: number) => {
+    flParamU32[0] = FLUID_N;
+    flParamU32[1] = flPalette;
+    flParamU32[2] = burst;
+    flParamU32[3] = stirActive;
+    flParamF32[4] = dt;
+    flParamF32[5] = flTime;
+    flParamF32[6] = flStirX;
+    flParamF32[7] = flStirY;
+    flParamF32[8] = stirVx;
+    flParamF32[9] = stirVy;
+    flParamF32[10] = 0.982;
+    flParamF32[11] = 0.0;
+
+    // 1. Advect velocity + forces: flVelA -> flVelB
+    fluidAdvectVelPipe.dispatchWorkgroups(FLUID_WGS, FLUID_WGS, 1, {
+      buffers: [flVelA, flVelB],
+      params: flParamF32,
+      totalX: FLUID_N,
+      totalY: FLUID_N,
+    });
+    // 2. Divergence: flVelB -> flDiv
+    fluidDivPipe.dispatchWorkgroups(FLUID_WGS, FLUID_WGS, 1, {
+      buffers: [flVelB, flDiv],
+      params: flParamF32,
+      totalX: FLUID_N,
+      totalY: FLUID_N,
+    });
+    // 3. Jacobi Poisson pressure solver (6 ping-pong double-buffered iterations)
+    for (let it = 0; it < 3; it++) {
+      fluidPresPipe.dispatchWorkgroups(FLUID_WGS, FLUID_WGS, 1, {
+        buffers: [flDiv, flPresA, flPresB],
+        params: flParamF32,
+        totalX: FLUID_N,
+        totalY: FLUID_N,
+      });
+      fluidPresPipe.dispatchWorkgroups(FLUID_WGS, FLUID_WGS, 1, {
+        buffers: [flDiv, flPresB, flPresA],
+        params: flParamF32,
+        totalX: FLUID_N,
+        totalY: FLUID_N,
+      });
+    }
+    // 4. Project pressure gradient: velIn=flVelB, velOut=flVelA, presIn=flPresA
+    fluidProjPipe.dispatchWorkgroups(FLUID_WGS, FLUID_WGS, 1, {
+      buffers: [flVelB, flVelA, flPresA],
+      params: flParamF32,
+      totalX: FLUID_N,
+      totalY: FLUID_N,
+    });
+    // 5. Advect 64 KiB RGBA dye field: dyeSrc -> dyeDst
+    const dyeSrc = flDyePing ? flDyeB : flDyeA;
+    const dyeDst = flDyePing ? flDyeA : flDyeB;
+    fluidAdvectDyePipe.dispatchWorkgroups(FLUID_WGS, FLUID_WGS, 1, {
+      buffers: [flVelA, dyeSrc, dyeDst],
+      params: flParamF32,
+      totalX: FLUID_N,
+      totalY: FLUID_N,
+    });
+    flDyePing = !flDyePing;
+  };
+
+  const fluidExample: RunningExample = {
+    id: 'fluid-double-buffering',
+    shortName: '26 Fluid',
+    title: 'Navier-Stokes Fluid (fluid-double-buffering)',
+    officialPath: 'simulation/fluid-double-buffering',
+    pipelineBadge: '6xSPU 5-PASS FLUID',
+    description: '6xSPU 64x64 Navier-Stokes double-buffered fluid + bilinear RSX',
+    defaultScale: '1080p',
+    usesSpu: true,
+    getPipelineInfo: () => fluidRenderPipe.info,
+    getStatusLine: () =>
+      `64x64 2-BUF | ${flPaletteNames[flPalette]!} | 6 JACOBI`,
+    getControlsHint: '[L-Stick] Stir & Dye  [X] Palette  [SQR] Vortex Burst',
+    stepAndRender(inp) {
+      if (!flPrewarmed) {
+        flPrewarmed = true;
+        for (let k = 0; k < 24; k++) {
+          flTime += 0.032;
+          stepFluidOnce(0.032, 0, 0, 0, k === 12 ? 1 : 0);
+        }
+      }
+
+      const dt = Math.min(inp.dt, 0.033);
+      flTime = (flTime + dt) % 1000;
+      if (inp.pressed.cross) flPalette = (flPalette + 1) % 3;
+      if (inp.pressed.square) flBurst = 1;
+
+      const stirActive = inp.lx !== 0 || inp.ly !== 0 ? 1 : 0;
+      const vx = inp.lx * 1.4;
+      const vy = -inp.ly * 1.4;
+      if (stirActive) {
+        flStirX = Math.max(0.06, Math.min(0.94, flStirX + inp.lx * dt * 0.65));
+        flStirY = Math.max(0.06, Math.min(0.94, flStirY - inp.ly * dt * 0.65));
+      }
+
+      stepFluidOnce(dt, stirActive, vx, vy, flBurst);
+      flBurst = 0;
+
+      const activeDye = flDyePing ? flDyeB : flDyeA;
+      activeDye.uploadToTexture(flTex, 'vec4f-rgba', FLUID_N, FLUID_N);
+      flFpU.patch({ aspect: ASPECT, palette: flPalette, stirX: flStirX, stirY: flStirY });
+
+      root.beginFrame([0.015, 0.025, 0.055, 1.0]);
+      fluidRenderPipe
+        .withUniforms({ fp: flFpU })
+        .withTexture(flTex, 0)
+        .draw(3);
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -2184,5 +2820,9 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     boxRaytracingExample,
     triplanarExample,
     blurExample,
+    matmulExample,
+    gravityExample,
+    confettiExample,
+    fluidExample,
   ];
 }
