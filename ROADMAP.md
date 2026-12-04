@@ -18,7 +18,10 @@ Every Phase 2 milestone requires:
 | **M2.1 — Compiler & Frontend Leap** | Official `typegpu` `tgpu.resolve()` bridge + `tgpu.unroll`/`tgpu.accessor`/cross-file imports/`@typegpu/color`/`@typegpu/sdf` + `while`/`switch`/`continue`/early-`return` + `dpdx`/`dpdy`/`fwidth` (`DDX`/`DDY`) + `textureSampleLevel` (`TXL`) + `mat3x3f`/`mat4x4f` uniform packing + Peephole optimizer (**-28.4% FP instr**, 6324→4527) | **DONE** | **15 total** (+4 live PS3 verified: `perlin-noise` 30 FPS @ 720p, `gradient-tiles` 60 FPS @ 1080p, `oklab` 17 FPS @ 1080p, `disco` 30 FPS @ 720p; plus `jelly` 30→33 FPS & `ray-marching` 13→15 FPS) |
 | **M2.2 — Full 3D RSX Pipeline, BindGroups, RTT & CubeMaps** | Generic `bindGroupLayout`/`createBindGroup`, Z24S8 `depthStencil`, `blend`, `cullMode`, arbitrary `vertexLayout` + 16/32-bit IndexBuffer, user Offscreen RTT / Ping-Pong, swizzled RSX hardware `CUBE` textures, VP+FP `mat4x4f`/`mat3x3f` | **DONE** | **19 total** (+4 live PS3 verified @ 1080p: `stencil` 30 FPS, `two-boxes` 44 FPS, `cubemap-reflection` **60 FPS**, `simple-shadow` 2-pass RTT 30 FPS) |
 | **M2.3 — NV40 Code-Density Optimizer, 3D/Data Textures & Multi-Pass** | Empirical `cgcomp` probe (confirmed `CAL`/`RET` unimplemented in PSL1GHT `cgcomp` → built 9-pass 4-ch DSE/CSE/non-adj MAD/copy-rename/LICM optimizer, cutting heavy shaders 30–39% below raw), Morton-3D swizzled RSX `3D` textures (`GCM_TEXTURE_DIMS_3D`, `TEX/TXL 3D`) + Fragment Data Texture Packer, 3-Pass RTT post-processing | **DONE** | **22 total** (+3 live PS3 verified: `box-raytracing` 30 FPS @ 720p via 8×8×8 HW 3D tex, `triplanar-mapping` **60 FPS @ 1080p**, `blur` 3-pass separable RTT 30 FPS @ 1080p) |
-| **M2.4 — Universal Cell 6×SPU Compute Engine** | Auto-generated multi-buffer 16 KiB chunked DMA dispatcher (1–8 buffers, zero manual per-kernel C glue), `buffer.read()` JS readback, `workgroupVar` + `workgroupBarrier()` multi-phase LS lowering, Cell SPU LL/SC hardware `atomic` ops (`mfc_getllar`/`mfc_putllc`), `tgpu_spu_worker.elf` 211.5 KiB / 256 KiB LS | **DONE** | **26 total** (+4 live PS3 verified @ 1080p: `matrix-multiplication` 6×SPU `0.81 ms` `ERR 0.0000` `VERIFIED OK`, `gravity` **60 FPS** `1.38 ms`, `confetti` **60 FPS** `0.12 ms`, `fluid-double-buffering` 5-pass **60 FPS** `1.41 ms`) |
+| **M2.4 — Universal Cell 6×SPU Compute Engine** | Auto-generated multi-buffer 16 KiB chunked DMA dispatcher (1–8 buffers, zero manual per-kernel C glue), `buffer.read()` JS readback, `workgroupVar` + `workgroupBarrier()` multi-phase LS lowering, Cell SPU LL/SC hardware `atomic` ops (`mfc_getllar`/`mfc_putllc`), `tgpu_spu_worker.elf` 211.5 KiB / 256 KiB LS | **DONE** (`d790656`) | **26 total** (+4 live PS3 verified @ 1080p: `matrix-multiplication` 6×SPU `0.81 ms` `ERR 0.0000` `VERIFIED OK`, `gravity` **60 FPS** `1.38 ms`, `confetti` **60 FPS** `0.12 ms`, `fluid-double-buffering` 5-pass **60 FPS** `1.41 ms`) |
+| **M2.5 — Upstream `tgpu.resolve()` E2E, Live 6×SPU LL/SC Atomics & 3D Volume Compute** | Real upstream `TypeGPU` `tgpu.resolve()` E2E compiler test suite, 6×SPU→RSX `3D` volume texture streaming (`uploadComputeBufferToTexture3D`), live PS3 hardware verification of MFC LL/SC atomics (`mfc_getllar`/`mfc_putllc`), 3D skeletal mesh skinning, `#06 boids` HUD polish | **IN PROGRESS** | Target: +4 official examples (`fluid-with-atomics`, `sort`, `slime-mold-3d`, `mesh-skinning`) -> **30 total** |
+| **M2.6 — Multi-Pass 3D/GI: Cube Shadow Maps, Radiance Cascades, JFA & Liquid Glass** | 6-face omnidirectional Cube Shadow Map RTT, multi-cascade 2D GI RTT ping-pong, GPU Jump Flood Algorithm (`log2(N)` RTT ping-pong), 2-pass refractive chromatic Liquid Glass | **PLANNED** | Target: +4 official examples (`point-light-shadow`, `radiance-cascades`, `jump-flood-voronoi`, `liquid-glass`) -> **34 total** |
+| **M2.7 — Breaking the `cgcomp` 1024-Instr Wall (Native NV40 FP2.0 Assembler) & Flagships** | Native TypeScript NV40 FP2.0 128-bit microcode `.fpo` assembler verified bit-for-bit against `cgcomp` & unlocking RSX's true 4096-instr hardware limit (>1200i single-pass live on PS3), full `docs/ARCHITECTURE.md` refresh | **PLANNED** | Target: +2 ultra-heavy flagship examples (`jelly-switch`, `global-illumination`) -> **36 total** |
 | **Phase 3 — Vita / 3DS / PSP Backends** | `vita-gxm` (`psp2cgc` + NEON), `3ds-pica200` (`picasso` + 6-stage TEV synthesizer + ARM11), `psp-gu-vfpu` (VFPU streaming vertex + ME/VFPU compute + dynamic CLUT + soft-tile) | **DEFERRED** (awaiting unified handheld device infra) | Multi-console parity suite |
 
 ---
@@ -77,3 +80,36 @@ Every Phase 2 milestone requires:
   - `simulation/gravity` (6×SPU N-body orbital gravity simulation + RSX 3D rendering)
   - `simulation/confetti` (6×SPU 3D physics particles + RSX instanced ribbons)
   - `simulation/fluid-double-buffering` (6×SPU 2D Navier-Stokes velocity/pressure/advection ping-pong + RSX dye visualization)
+
+---
+
+## Phase 2.5 — PS3 Ultimate Parity & 4096-Instruction Breakthrough
+
+### M2.5 — Upstream `tgpu.resolve()` E2E, Live 6×SPU LL/SC Atomics & 3D Volume Compute
+- **Real Upstream `typegpu` E2E Test Suite (`tests/upstream-resolve.test.ts`)**:
+  - Import & run real upstream `TypeGPU/packages/typegpu` `tgpu.resolve()` directly inside automated tests, compiling unmodified upstream WGSL through `wgsl-parser.ts` → `nv40-codegen.ts` / `spu-codegen.ts` + real Docker `cgcomp -a` / `spu-gcc` verification.
+- **6×SPU → RSX Hardware 3D Volume Texture Pipeline**:
+  - Add `tgpu_rsx_upload_buffer_to_texture3d` in `native/ps3/rsx_tgpu.{h,c}` + `tgpu_js.c` + `runtime/index.ts` for real-time 3D Morton-swizzled upload from Cell 6×SPU compute buffers straight to `GCM_TEXTURE_DIMS_3D`.
+- **Live PS3 Hardware Verification of Cell SPU MFC LL/SC Atomics + 4 New Official Examples (`26 → 30`)**:
+  - `simulation/fluid-with-atomics` (live 6×SPU `atomicAdd`/`atomicMax` particle-to-grid FLIP/PIC fluid)
+  - `algorithms/sort` (live 6×SPU parallel atomic histogram/radix sort with `buffer.read()` verification on HUD + RSX visualization)
+  - `simulation/slime-mold-3d` (live 6×SPU 3D Physarum volume simulation → `32×32×32` RSX 3D Texture raymarched volume)
+  - `simple/mesh-skinning` (VP2.0 `mat4x4f` bone palette + per-vertex bone weights/indices 3D skeletal animation)
+- **Polish**: Fix `#06 boids` HUD right-edge text clipping.
+
+### M2.6 — Multi-Pass 3D/GI: Cube Shadow Maps, Radiance Cascades, JFA & Liquid Glass
+- **Omnidirectional 6-Face Cube Shadow Map RTT (`native/ps3/rsx_tgpu.{h,c}`)**:
+  - Add 6-face CubeMap shadow target rendering (`createCubeRenderTarget` / `beginCubeRenderTargetFace`) for true 360° point-light shadows.
+- **4 Flagship Multi-Pass Official Examples (`30 → 34`)**:
+  - `rendering/point-light-shadow` (6-face omnidirectional cube shadow map in a 3D lit room)
+  - `rendering/radiance-cascades` (multi-cascade 2D global illumination via RTT ping-pong + colored penumbras)
+  - `algorithms/jump-flood-voronoi` (`log2(N)` RTT ping-pong Jump Flood Algorithm Voronoi & distance field)
+  - `simple/liquid-glass` (2-pass RTT refractive chromatic dispersion & Fresnel liquid glass lens)
+
+### M2.7 — Breaking the `cgcomp` 1024-Instr Wall (Native NV40 FP2.0 Assembler) & Flagships
+- **Native NV40 FP2.0 128-Bit Microcode Assembler (`packages/pocket-typegpu/src/compiler/nv40-fp-assembler.ts`)**:
+  - Bypass PSL1GHT `cgcomp -a -f`'s hardcoded ~1024-instruction segfault ceiling by emitting valid RSX `.fpo` binaries directly in TypeScript up to NV40's true **4096-instruction** hardware limit, cross-verified against `cgcomp -a -f` across all existing shaders and verified live on real PS3 RSX hardware (>1200-instr single-pass shader).
+- **2 Ultra-Heavy Single-Pass Official Flagships (`34 → 36`)**:
+  - `rendering/jelly-switch` (interactive 3D translucent spring-physics toggle switch with refraction & soft shadows)
+  - `rendering/global-illumination` (real-time multi-bounce Cornell Box global illumination & color bleeding)
+- **Documentation Refresh**: Update `docs/ARCHITECTURE.md` with the complete Phase 2 + Phase 2.5 compiler, RSX 3D/RTT/4096i assembler, and universal 6×SPU compute architecture, plus rebuilt `pocket-typegpu-ps3.pkg`.
