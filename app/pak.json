@@ -1,0 +1,98 @@
+[
+  {
+    "key": "shaders/triangle.vpo",
+    "file": "../generated/shaders/triangle.vpo"
+  },
+  {
+    "key": "shaders/triangle.fpo",
+    "file": "../generated/shaders/triangle.fpo"
+  },
+  {
+    "key": "shaders/caustics.vpo",
+    "file": "../generated/shaders/caustics.vpo"
+  },
+  {
+    "key": "shaders/caustics.fpo",
+    "file": "../generated/shaders/caustics.fpo"
+  },
+  {
+    "key": "shaders/centrifuge.vpo",
+    "file": "../generated/shaders/centrifuge.vpo"
+  },
+  {
+    "key": "shaders/centrifuge.fpo",
+    "file": "../generated/shaders/centrifuge.fpo"
+  },
+  {
+    "key": "shaders/raymarching.vpo",
+    "file": "../generated/shaders/raymarching.vpo"
+  },
+  {
+    "key": "shaders/raymarching.fpo",
+    "file": "../generated/shaders/raymarching.fpo"
+  },
+  {
+    "key": "shaders/vaporrave_circles.vpo",
+    "file": "../generated/shaders/vaporrave_circles.vpo"
+  },
+  {
+    "key": "shaders/vaporrave_circles.fpo",
+    "file": "../generated/shaders/vaporrave_circles.fpo"
+  },
+  {
+    "key": "shaders/vaporrave_grid.vpo",
+    "file": "../generated/shaders/vaporrave_grid.vpo"
+  },
+  {
+    "key": "shaders/vaporrave_grid.fpo",
+    "file": "../generated/shaders/vaporrave_grid.fpo"
+  },
+  {
+    "key": "shaders/boids.vpo",
+    "file": "../generated/shaders/boids.vpo"
+  },
+  {
+    "key": "shaders/boids.fpo",
+    "file": "../generated/shaders/boids.fpo"
+  },
+  {
+    "key": "shaders/gameoflife.vpo",
+    "file": "../generated/shaders/gameoflife.vpo"
+  },
+  {
+    "key": "shaders/gameoflife.fpo",
+    "file": "../generated/shaders/gameoflife.fpo"
+  },
+  {
+    "key": "shaders/jelly.vpo",
+    "file": "../generated/shaders/jelly.vpo"
+  },
+  {
+    "key": "shaders/jelly.fpo",
+    "file": "../generated/shaders/jelly.fpo"
+  },
+  {
+    "key": "shaders/clouds.vpo",
+    "file": "../generated/shaders/clouds.vpo"
+  },
+  {
+    "key": "shaders/clouds.fpo",
+    "file": "../generated/shaders/clouds.fpo"
+  },
+  {
+    "key": "shaders/slime.vpo",
+    "file": "../generated/shaders/slime.vpo"
+  },
+  {
+    "key": "shaders/slime.fpo",
+    "file": "../generated/shaders/slime.fpo"
+  },
+  {
+    "key": "shaders/phong.vpo",
+    "file": "../generated/shaders/phong.vpo"
+  },
+  {
+    "key": "shaders/phong.fpo",
+    "file": "../generated/shaders/phong.fpo"
+  }
+]

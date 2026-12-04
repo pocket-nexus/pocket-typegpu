@@ -1,0 +1,5 @@
+!!VP2.0
+# Fullscreen quad blit VP for pocket-typegpu multi-resolution upscale (360p/540p/720p -> 1080p)
+MOV o[HPOS], v[0];
+MOV o[TEX0], v[8];
+END

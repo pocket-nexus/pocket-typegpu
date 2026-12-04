@@ -1,0 +1,19 @@
+{
+  "name": "pocket-typegpu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-compilation toolchain and native console runtimes bringing TypeGPU to non-WebGPU hardware (PS3 RSX+Cell SPU, PS Vita GXM, 3DS PICA200, PSP GU+VFPU).",
+  "scripts": {
+    "compile:shaders": "bun packages/pocket-typegpu/src/cli.ts compile",
+    "audit:targets": "bun packages/pocket-typegpu/src/cli.ts audit",
+    "build:ps3": "bun tools/build-ps3.ts",
+    "build:app": "bun tools/build-app.ts",
+    "deploy:ps3": "bun tools/deploy-ps3.ts",
+    "test": "bun test tests/"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}
