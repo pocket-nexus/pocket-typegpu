@@ -1,5 +1,5 @@
 /**
- * Catalog of 15 Official TypeGPU Examples Ported to pocket-typegpu (M2.1 PS3 Showcase).
+ * Catalog of 19 Official TypeGPU Examples Ported to pocket-typegpu (M2.2 PS3 Showcase).
  *
  * Every example points to a real `'use gpu'` TypeScript shader module (`examples/shaders/*.tgpu.ts`)
  * transpiled at build time: TS ('use gpu') -> WGSL -> RSX NV40 (.vpo/.fpo) & Cell 6xSPU C99 ELF.
@@ -12,6 +12,8 @@ export interface RenderPipelineRef {
   shaderFile: string;
   slots?: Record<string, string>;
   maxLoopSteps?: number;
+  vertexEntry?: string;
+  fragmentEntry?: string;
 }
 
 export interface ComputeKernelRef {
@@ -294,6 +296,96 @@ export const EXAMPLE_CATALOG: ExampleCatalogEntry[] = [
       hasVertex: true, hasFragment: true, hasCompute: false,
       hasLoopsInFragment: true, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
       estimatedFragmentOps: 320, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'stencil',
+    title: 'Hardware Stencil Mask',
+    officialPath: 'simple/stencil',
+    category: 'simple',
+    description: 'Hardware Z24S8 stencil replace/equal cutout + line-list border',
+    pipelineLabel: 'RSX Z24S8 STENCIL',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'stencil', shaderFile: 'examples/shaders/stencil.tgpu.ts' }],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 64, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'two-boxes',
+    title: '3D Two Boxes Z-Buffer',
+    officialPath: 'rendering/two-boxes',
+    category: 'rendering',
+    description: '3D indexed cubes, mat4x4f MVP, Z24S8 depth, culling & fwidth AA',
+    pipelineLabel: 'RSX 3D IBO+Z24S8',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'two_boxes', shaderFile: 'examples/shaders/two-boxes.tgpu.ts' }],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 96, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'cubemap-reflection',
+    title: 'CubeMap Reflection',
+    officialPath: 'rendering/cubemap-reflection',
+    category: 'rendering',
+    description: '3D indexed mesh + skybox sampling RSX swizzled CUBE texture',
+    pipelineLabel: 'RSX HW CUBEMAP',
+    defaultScale: '1080p',
+    renderPipelines: [
+      {
+        id: 'cubemap_skybox',
+        shaderFile: 'examples/shaders/cubemap-reflection.tgpu.ts',
+        vertexEntry: 'skyboxVertex',
+        fragmentEntry: 'skyboxFragment',
+      },
+      {
+        id: 'cubemap_mesh',
+        shaderFile: 'examples/shaders/cubemap-reflection.tgpu.ts',
+        vertexEntry: 'meshVertex',
+        fragmentEntry: 'meshFragment',
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: false, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 72, usesStorageBuffers: false, usesTextures: true,
+    },
+  },
+  {
+    id: 'simple-shadow',
+    title: '2-Pass Shadow Map RTT',
+    officialPath: 'rendering/simple-shadow',
+    category: 'rendering',
+    description: '512x512 offscreen RTT depth pass + 2x2 PCF real-time shadows',
+    pipelineLabel: 'RSX 2-PASS SHADOW',
+    defaultScale: '1080p',
+    renderPipelines: [
+      {
+        id: 'shadow_depth',
+        shaderFile: 'examples/shaders/simple-shadow.tgpu.ts',
+        vertexEntry: 'shadowVert',
+        fragmentEntry: 'shadowFrag',
+      },
+      {
+        id: 'shadow_main',
+        shaderFile: 'examples/shaders/simple-shadow.tgpu.ts',
+        vertexEntry: 'mainVert',
+        fragmentEntry: 'mainFrag',
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 120, usesStorageBuffers: false, usesTextures: true,
     },
   },
 ];

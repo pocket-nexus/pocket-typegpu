@@ -1,13 +1,38 @@
 /**
- * Live interactive runners for all 7 ported Official TypeGPU Examples on PS3.
+ * Live interactive runners for all 19 ported Official TypeGPU Examples on PS3 (M2.2).
  */
 
 import {
   d,
   type CompiledPipelineInfo,
+  type PocketTgpuCubeTexture,
   type PocketTgpuRoot,
   type RenderScaleName,
+  type VertexLayoutDescriptor,
 } from '../packages/pocket-typegpu/src/runtime/index.ts';
+import {
+  buildBoxMesh,
+  buildColoredCubeMesh,
+  buildColoredPlaneMesh,
+  buildPlaneMesh,
+  buildProceduralCubemap,
+  buildSkyboxMesh,
+  buildSphereMesh,
+  buildStencilShape,
+  buildTorusMesh,
+  mat3NormalMatrix,
+  mat3UpperLeft,
+  mat4Identity,
+  mat4LookAt,
+  mat4Mul,
+  mat4Ortho,
+  mat4Perspective,
+  mat4RotateX,
+  mat4RotateY,
+  mat4RotateZ,
+  mat4Scale,
+  mat4Translate,
+} from './mesh3d.ts';
 
 export interface ExampleInput {
   dt: number;
@@ -1107,6 +1132,663 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // -------------------------------------------------------------------------
+  // 16. simple/stencil — Hardware RSX Z24S8 Stencil Buffer Masking
+  // -------------------------------------------------------------------------
+  const stencilPipe = root.createRenderPipeline('stencil');
+  const stencilLayout: VertexLayoutDescriptor = {
+    stride: 16,
+    attribs: [
+      { vreg: 0, comps: 2, offset: 0 }, // pos: vec2f
+      { vreg: 1, comps: 2, offset: 8 }, // uv: vec2f
+    ],
+  };
+  const fsQuadVerts = new Float32Array([
+    -1.0, -1.0, 0.0, 0.0,
+     1.0, -1.0, 1.0, 0.0,
+     1.0,  1.0, 1.0, 1.0,
+    -1.0, -1.0, 0.0, 0.0,
+     1.0,  1.0, 1.0, 1.0,
+    -1.0,  1.0, 0.0, 1.0,
+  ]);
+  const fsQuadVb = root.createVertexBuffer(fsQuadVerts);
+
+  const stencilShapeDefs = (['star', 'triangle', 'diamond'] as const).map((kind) => {
+    const sh = buildStencilShape(kind);
+    return {
+      name: kind.toUpperCase(),
+      triVb: root.createVertexBuffer(sh.triVerts),
+      triCount: sh.triCount,
+      lineVb: root.createVertexBuffer(sh.lineVerts),
+      lineCount: sh.lineCount,
+    };
+  });
+
+  let stencilTime = 0;
+  let stencilAngle = 0.25;
+  let stencilSpeed = 0.65;
+  let stencilShapeIdx = 0;
+  let stencilInvert = false;
+
+  const stencilVp = root.createUniform({
+    rotMat: d.mat2x2f(1, 0, 0, 1),
+    scaleAspect: d.vec2f(1 / ASPECT, 1.0),
+    offset: d.vec2f(0.0, 0.0),
+  });
+  const stencilFp = root.createUniform({
+    time: 0,
+    aspect: ASPECT,
+    passMode: 0,
+    invert: 0,
+  });
+
+  const stencilExample: RunningExample = {
+    id: 'stencil',
+    shortName: '16 Stencil',
+    title: 'Hardware Stencil Mask (simple/stencil)',
+    officialPath: 'simple/stencil',
+    pipelineBadge: 'RSX Z24S8 STENCIL',
+    description: 'Hardware Z24S8 stencil replace/equal cutout + line-list outline',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => stencilPipe.info,
+    getStatusLine: () =>
+      `MASK ${stencilShapeDefs[stencilShapeIdx]!.name} | ${stencilInvert ? 'INVERTED (!=1)' : 'INSIDE (==1)'}`,
+    getControlsHint: '[X] Invert Mask  [SQR] Switch Shape  [Stick] Spin',
+    stepAndRender(inp) {
+      stencilTime = (stencilTime + inp.dt) % 1000;
+      if (Math.abs(inp.lx) > 0.16) {
+        stencilSpeed = Math.max(-2.5, Math.min(2.5, stencilSpeed + inp.lx * inp.dt * 2.0));
+      }
+      stencilAngle = (stencilAngle + inp.dt * stencilSpeed) % (Math.PI * 2);
+      if (inp.pressed.cross) stencilInvert = !stencilInvert;
+      if (inp.pressed.square) stencilShapeIdx = (stencilShapeIdx + 1) % stencilShapeDefs.length;
+
+      const shape = stencilShapeDefs[stencilShapeIdx]!;
+      const c = Math.cos(stencilAngle);
+      const s = Math.sin(stencilAngle);
+      const rot2 = d.mat2x2f(c, s, -s, c);
+      const ident2 = d.mat2x2f(1, 0, 0, 1);
+
+      root.beginFrame([0.03, 0.05, 0.10, 1.0]);
+
+      // Pass 1: Write rotating mask shape into Z24S8 stencil buffer (colorWrite: false, ref=1, passOp='replace')
+      stencilVp.patch({ rotMat: rot2, scaleAspect: d.vec2f(0.86 / ASPECT, 0.86), offset: d.vec2f(0, -0.06) });
+      stencilFp.patch({ time: stencilTime, aspect: ASPECT, passMode: 0, invert: stencilInvert ? 1 : 0 });
+      stencilPipe
+        .withUniforms({ vp: stencilVp, fp: stencilFp })
+        .withVertexLayout(stencilLayout, shape.triVb)
+        .withState({
+          colorWrite: false,
+          depthTest: false,
+          depthWrite: false,
+          stencil: {
+            enable: true,
+            func: 'always',
+            ref: 1,
+            readMask: 0xff,
+            writeMask: 0xff,
+            failOp: 'keep',
+            zFailOp: 'keep',
+            passOp: 'replace',
+          },
+        })
+        .drawVertices(shape.triCount);
+
+      // Pass 2: Draw vibrant plasma rings where stencil passes (equal or not-equal when inverted)
+      stencilVp.patch({ rotMat: ident2, scaleAspect: d.vec2f(1.0, 1.0), offset: d.vec2f(0, 0) });
+      stencilFp.patch({ time: stencilTime, aspect: ASPECT, passMode: 0, invert: stencilInvert ? 1 : 0 });
+      stencilPipe
+        .withUniforms({ vp: stencilVp, fp: stencilFp })
+        .withVertexLayout(stencilLayout, fsQuadVb)
+        .withState({
+          colorWrite: true,
+          stencil: {
+            enable: true,
+            func: stencilInvert ? 'not-equal' : 'equal',
+            ref: 1,
+            readMask: 0xff,
+            writeMask: 0x00,
+            failOp: 'keep',
+            zFailOp: 'keep',
+            passOp: 'keep',
+          },
+        })
+        .drawVertices(6);
+
+      // Pass 3: Draw dark architectural grid outside mask
+      stencilFp.patch({ time: stencilTime, aspect: ASPECT, passMode: 1, invert: stencilInvert ? 1 : 0 });
+      stencilPipe
+        .withUniforms({ vp: stencilVp, fp: stencilFp })
+        .withVertexLayout(stencilLayout, fsQuadVb)
+        .withState({
+          colorWrite: true,
+          stencil: {
+            enable: true,
+            func: stencilInvert ? 'equal' : 'not-equal',
+            ref: 1,
+            readMask: 0xff,
+            writeMask: 0x00,
+            failOp: 'keep',
+            zFailOp: 'keep',
+            passOp: 'keep',
+          },
+        })
+        .drawVertices(6);
+
+      // Pass 4: Crisp mask outline using hardware RSX line-list topology
+      stencilVp.patch({ rotMat: rot2, scaleAspect: d.vec2f(0.86 / ASPECT, 0.86), offset: d.vec2f(0, -0.06) });
+      stencilFp.patch({ time: stencilTime, aspect: ASPECT, passMode: 2, invert: stencilInvert ? 1 : 0 });
+      stencilPipe
+        .withUniforms({ vp: stencilVp, fp: stencilFp })
+        .withVertexLayout(stencilLayout, shape.lineVb)
+        .withState({
+          colorWrite: true,
+          topology: 'line-list',
+          stencil: { enable: false },
+        })
+        .drawVertices(shape.lineCount);
+
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 17. rendering/two-boxes — 3D Indexed Cubes + mat4x4f MVP + Z24S8 Depth
+  // -------------------------------------------------------------------------
+  const twoBoxesPipe = root.createRenderPipeline('two_boxes');
+  const twoBoxesLayout: VertexLayoutDescriptor = {
+    stride: 44,
+    attribs: [
+      { vreg: 0, comps: 3, offset: 0 },  // pos: vec3f
+      { vreg: 1, comps: 3, offset: 12 }, // normal: vec3f
+      { vreg: 2, comps: 2, offset: 24 }, // uv: vec2f
+      { vreg: 3, comps: 3, offset: 32 }, // color: vec3f
+    ],
+  };
+  const cube1Mesh = buildColoredCubeMesh([
+    [0.95, 0.28, 0.38],
+    [0.22, 0.72, 0.96],
+    [0.98, 0.76, 0.18],
+    [0.32, 0.88, 0.56],
+    [0.72, 0.42, 0.98],
+    [0.98, 0.48, 0.22],
+  ]);
+  const cube2Mesh = buildColoredCubeMesh([
+    [0.18, 0.86, 0.82],
+    [0.96, 0.36, 0.72],
+    [0.45, 0.62, 0.98],
+    [0.98, 0.68, 0.24],
+    [0.34, 0.92, 0.46],
+    [0.88, 0.26, 0.42],
+  ]);
+  const boxesFloorMesh = buildColoredPlaneMesh(9.0, [0.22, 0.26, 0.36]);
+
+  const cube1Vb = root.createVertexBuffer(cube1Mesh.vertices);
+  const cube1Ib = root.createIndexBuffer(cube1Mesh.indices);
+  const cube2Vb = root.createVertexBuffer(cube2Mesh.vertices);
+  const cube2Ib = root.createIndexBuffer(cube2Mesh.indices);
+  const bFloorVb = root.createVertexBuffer(boxesFloorMesh.vertices);
+  const bFloorIb = root.createIndexBuffer(boxesFloorMesh.indices);
+
+  const twoBoxesBgLayout = root.createBindGroupLayout({
+    vp: { uniform: 'TwoBoxesVpUniforms', stage: 'vertex' },
+    fp: { uniform: 'TwoBoxesFpUniforms', stage: 'fragment' },
+  });
+  const tbVpU = root.createUniform({
+    mvp: mat4Identity(),
+    model: mat4Identity(),
+    normalMat: new Float32Array(9),
+  });
+  const tbFpU = root.createUniform({
+    camPos: d.vec3f(0, 3, 8),
+    isFloor: 0,
+    lightDir: d.vec3f(0.6, 0.85, 0.55),
+    time: 0,
+  });
+  const twoBoxesBg = root.createBindGroup(twoBoxesBgLayout, { vp: tbVpU, fp: tbFpU });
+
+  let tbTime = 0;
+  let tbYaw = 0.58;
+  let tbPitch = 0.34;
+  let tbAutoSpin = true;
+  let tbDepthOn = true;
+  const tbProj = mat4Perspective(Math.PI / 4, ASPECT, 0.1, 100.0);
+
+  const twoBoxesExample: RunningExample = {
+    id: 'two-boxes',
+    shortName: '17 3DBoxes',
+    title: '3D Two Boxes (rendering/two-boxes)',
+    officialPath: 'rendering/two-boxes',
+    pipelineBadge: 'RSX 3D IBO+Z24S8',
+    description: '3D indexed cubes, mat4x4f MVP, Z24S8 depth, culling & fwidth AA',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => twoBoxesPipe.info,
+    getStatusLine: () =>
+      `Z-BUF ${tbDepthOn ? 'ON (Z24S8)' : 'OFF'} | SPIN ${tbAutoSpin ? 'ON' : 'PAUSED'} | IBO 16b`,
+    getControlsHint: '[L-Stick] Orbit  [X] Spin  [SQR] Depth Test ON/OFF',
+    stepAndRender(inp) {
+      if (inp.pressed.cross) tbAutoSpin = !tbAutoSpin;
+      if (inp.pressed.square) tbDepthOn = !tbDepthOn;
+      tbYaw = (tbYaw + inp.lx * inp.dt * 1.6) % (Math.PI * 2);
+      tbPitch = Math.max(0.08, Math.min(1.15, tbPitch - inp.ly * inp.dt * 1.1));
+      if (tbAutoSpin) tbTime = (tbTime + inp.dt) % 1000;
+
+      const dist = 8.4;
+      const cx = dist * Math.sin(tbYaw) * Math.cos(tbPitch);
+      const cy = dist * Math.sin(tbPitch) + 0.55;
+      const cz = dist * Math.cos(tbYaw) * Math.cos(tbPitch);
+      const view = mat4LookAt([cx, cy, cz], [0, 0.45, 0], [0, 1, 0]);
+      const viewProj = mat4Mul(tbProj, view);
+
+      const state3d = {
+        depthTest: tbDepthOn,
+        depthWrite: tbDepthOn,
+        depthCompare: 'less' as const,
+        cullMode: 'back' as const,
+        frontFace: 'ccw' as const,
+      };
+
+      root.beginFrame([0.05, 0.08, 0.14, 1.0]);
+
+      // Floor plane (drawn first so toggling depth OFF dramatically shows Z-order inversion!)
+      const floorModel = mat4Translate(0, -1.6, 0);
+      tbVpU.patch({
+        mvp: mat4Mul(viewProj, floorModel),
+        model: floorModel,
+        normalMat: mat3UpperLeft(floorModel),
+      });
+      tbFpU.patch({
+        camPos: d.vec3f(cx, cy, cz),
+        isFloor: 1.0,
+        lightDir: d.vec3f(0.55, 0.85, 0.45),
+        time: tbTime,
+      });
+      twoBoxesPipe
+        .withBindGroup(twoBoxesBg)
+        .withVertexLayout(twoBoxesLayout, bFloorVb)
+        .withIndexBuffer(bFloorIb)
+        .withState({ ...state3d, cullMode: 'none' })
+        .drawIndexed(boxesFloorMesh.indices.length);
+
+      // Cube 1 (left, orbiting & tumbling)
+      const m1 = mat4Mul(
+        mat4Translate(-1.45 + Math.sin(tbTime * 0.9) * 0.45, 0.25 + Math.sin(tbTime * 1.4) * 0.25, Math.cos(tbTime * 0.9) * 0.55),
+        mat4Mul(mat4RotateY(tbTime * 0.85), mat4RotateX(tbTime * 0.55)),
+      );
+      tbVpU.patch({ mvp: mat4Mul(viewProj, m1), model: m1, normalMat: mat3UpperLeft(m1) });
+      tbFpU.patch({ isFloor: 0.0 });
+      twoBoxesPipe
+        .withBindGroup(twoBoxesBg)
+        .withVertexLayout(twoBoxesLayout, cube1Vb)
+        .withIndexBuffer(cube1Ib)
+        .withState(state3d)
+        .drawIndexed(cube1Mesh.indices.length);
+
+      // Cube 2 (right, intersecting orbital path to show crisp Z24S8 depth sorting!)
+      const m2 = mat4Mul(
+        mat4Translate(1.45 - Math.sin(tbTime * 0.9) * 0.45, 0.35 + Math.cos(tbTime * 1.2) * 0.25, -Math.cos(tbTime * 0.9) * 0.55),
+        mat4Mul(mat4RotateZ(tbTime * 0.7), mat4RotateY(-tbTime * 1.05)),
+      );
+      tbVpU.patch({ mvp: mat4Mul(viewProj, m2), model: m2, normalMat: mat3UpperLeft(m2) });
+      twoBoxesPipe
+        .withBindGroup(twoBoxesBg)
+        .withVertexLayout(twoBoxesLayout, cube2Vb)
+        .withIndexBuffer(cube2Ib)
+        .withState(state3d)
+        .drawIndexed(cube2Mesh.indices.length);
+
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 18. rendering/cubemap-reflection — Real RSX Hardware Swizzled CubeMap
+  // -------------------------------------------------------------------------
+  const skyboxPipe = root.createRenderPipeline('cubemap_skybox');
+  const cubeMeshPipe = root.createRenderPipeline('cubemap_mesh');
+
+  const skyLayout: VertexLayoutDescriptor = {
+    stride: 12,
+    attribs: [{ vreg: 0, comps: 3, offset: 0 }],
+  };
+  const mesh3dLayout: VertexLayoutDescriptor = {
+    stride: 32,
+    attribs: [
+      { vreg: 0, comps: 3, offset: 0 },  // pos: vec3f
+      { vreg: 1, comps: 3, offset: 12 }, // normal: vec3f
+      { vreg: 2, comps: 2, offset: 24 }, // uv: vec2f
+    ],
+  };
+
+  const skyMesh = buildSkyboxMesh(18.0);
+  const skyVb = root.createVertexBuffer(skyMesh.vertices);
+  const skyIb = root.createIndexBuffer(skyMesh.indices);
+
+  const cmTorus = buildTorusMesh(1.12, 0.42, 36, 20);
+  const cmSphere = buildSphereMesh(1.32, 22, 32);
+  const cmBox = buildBoxMesh(1.05, 1.05, 1.05);
+  const cmMeshes = [
+    { name: 'TORUS', vb: root.createVertexBuffer(cmTorus.vertices), ib: root.createIndexBuffer(cmTorus.indices), count: cmTorus.indices.length },
+    { name: 'SPHERE', vb: root.createVertexBuffer(cmSphere.vertices), ib: root.createIndexBuffer(cmSphere.indices), count: cmSphere.indices.length },
+    { name: 'CUBE', vb: root.createVertexBuffer(cmBox.vertices), ib: root.createIndexBuffer(cmBox.indices), count: cmBox.indices.length },
+  ];
+
+  // Lazily generate 128x128x6 swizzled RSX hardware CubeMaps on first use so boot stays instant!
+  const envThemes = [
+    { name: 'SKY STUDIO', tint: d.vec3f(0.88, 0.94, 1.0), light: d.vec3f(0.55, 0.62, 0.56) },
+    { name: 'CYBER NEON', tint: d.vec3f(0.82, 0.92, 1.0), light: d.vec3f(-0.3, 0.75, 0.6) },
+    { name: 'SUNSET CANYON', tint: d.vec3f(1.0, 0.88, 0.74), light: d.vec3f(-0.70, 0.24, 0.67) },
+  ];
+  const cubeTexCache: (PocketTgpuCubeTexture | null)[] = [null, null, null];
+  const getCubeTex = (idx: number): PocketTgpuCubeTexture => {
+    let tex = cubeTexCache[idx];
+    if (!tex) {
+      const faces = buildProceduralCubemap(128, idx as 0 | 1 | 2);
+      tex = root.createCubeTexture(128, faces, true);
+      cubeTexCache[idx] = tex;
+    }
+    return tex;
+  };
+
+  const cmVpU = root.createUniform({
+    mvp: mat4Identity(),
+    model: mat4Identity(),
+    normalMat: new Float32Array(9),
+  });
+  const cmFpU = root.createUniform({
+    camPos: d.vec3f(0, 0.6, 4.4),
+    reflectivity: 0.88,
+    lightDir: d.vec3f(0.55, 0.62, 0.56),
+    tintMix: 0.25,
+    baseTint: d.vec3f(0.88, 0.94, 1.0),
+    shininess: 48.0,
+  });
+
+  let cmTime = 0;
+  let cmYaw = 0.45;
+  let cmPitch = 0.18;
+  let cmEnvIdx = 0;
+  let cmMeshIdx = 0;
+  const cmProj = mat4Perspective(Math.PI / 4, ASPECT, 0.1, 100.0);
+
+  const cubemapExample: RunningExample = {
+    id: 'cubemap-reflection',
+    shortName: '18 CubeMap',
+    title: 'CubeMap (rendering/cubemap-reflection)',
+    officialPath: 'rendering/cubemap-reflection',
+    pipelineBadge: 'RSX HW CUBEMAP',
+    description: '3D indexed mesh + skybox sampling RSX swizzled CUBE texture',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => cubeMeshPipe.info,
+    getStatusLine: () =>
+      `${envThemes[cmEnvIdx]!.name} | ${cmMeshes[cmMeshIdx]!.name} | 128x6`,
+    getControlsHint: '[L-Stick] Orbit  [X] Environment  [SQR] Torus/Sphere/Cube',
+    stepAndRender(inp) {
+      cmTime = (cmTime + inp.dt) % 1000;
+      cmYaw = (cmYaw + inp.lx * inp.dt * 1.5 + (Math.abs(inp.lx) < 0.15 ? inp.dt * 0.22 : 0)) % (Math.PI * 2);
+      cmPitch = Math.max(-0.85, Math.min(0.85, cmPitch - inp.ly * inp.dt * 1.1));
+      if (inp.pressed.cross) cmEnvIdx = (cmEnvIdx + 1) % envThemes.length;
+      if (inp.pressed.square) cmMeshIdx = (cmMeshIdx + 1) % cmMeshes.length;
+
+      const envTex = getCubeTex(cmEnvIdx);
+      const theme = envThemes[cmEnvIdx]!;
+      const mesh = cmMeshes[cmMeshIdx]!;
+
+      const dist = 4.35;
+      const cx = dist * Math.sin(cmYaw) * Math.cos(cmPitch);
+      const cy = dist * Math.sin(cmPitch);
+      const cz = dist * Math.cos(cmYaw) * Math.cos(cmPitch);
+      const view = mat4LookAt([cx, cy, cz], [0, 0, 0], [0, 1, 0]);
+      // Skybox view strips camera translation so environment is infinitely far
+      const skyView = new Float32Array(view);
+      skyView[12] = 0; skyView[13] = 0; skyView[14] = 0;
+      const skyMvp = mat4Mul(cmProj, skyView);
+
+      root.beginFrame([0.04, 0.06, 0.10, 1.0]);
+
+      // Pass 1: Skybox sampling real RSX hardware CubeMap
+      cmVpU.patch({ mvp: skyMvp, model: skyView, normalMat: mat3UpperLeft(skyView) });
+      skyboxPipe
+        .withUniforms({ vp: cmVpU, fp: cmFpU })
+        .withTexture(envTex, 0)
+        .withVertexLayout(skyLayout, skyVb)
+        .withIndexBuffer(skyIb)
+        .withState({
+          depthTest: true,
+          depthWrite: false,
+          depthCompare: 'lequal',
+          cullMode: 'none',
+        })
+        .drawIndexed(skyMesh.indices.length);
+
+      // Pass 2: Reflective 3D mesh with Schlick Fresnel + RSX CubeMap mirror reflection
+      const model = mat4Mul(mat4RotateY(cmTime * 0.55), mat4RotateX(cmTime * 0.35 + 0.35));
+      const mvp = mat4Mul(mat4Mul(cmProj, view), model);
+      cmVpU.patch({ mvp, model, normalMat: mat3UpperLeft(model) });
+      cmFpU.patch({
+        camPos: d.vec3f(cx, cy, cz),
+        reflectivity: 0.90,
+        lightDir: theme.light,
+        tintMix: 0.18,
+        baseTint: theme.tint,
+        shininess: 56.0,
+      });
+      cubeMeshPipe
+        .withUniforms({ vp: cmVpU, fp: cmFpU })
+        .withTexture(envTex, 0)
+        .withVertexLayout(mesh3dLayout, mesh.vb)
+        .withIndexBuffer(mesh.ib)
+        .withState({
+          depthTest: true,
+          depthWrite: true,
+          depthCompare: 'less',
+          cullMode: 'back',
+          frontFace: 'ccw',
+        })
+        .drawIndexed(mesh.count);
+
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 19. rendering/simple-shadow — 2-Pass 512x512 Offscreen Shadow Map RTT
+  // -------------------------------------------------------------------------
+  const shadowDepthPipe = root.createRenderPipeline('shadow_depth');
+  const shadowMainPipe = root.createRenderPipeline('shadow_main');
+  const shadowRt = root.createRenderTarget(512, 512, { withDepth: true, linear: false });
+
+  const shSlabMesh = buildBoxMesh(0.85, 0.85, 0.24);
+  const shPillarMesh = buildBoxMesh(0.32, 0.95, 0.32);
+  const shCubeMesh = buildBoxMesh(0.45, 0.45, 0.45);
+  const shFloorMesh = buildPlaneMesh(8.0);
+
+  const shSlabVb = root.createVertexBuffer(shSlabMesh.vertices);
+  const shSlabIb = root.createIndexBuffer(shSlabMesh.indices);
+  const shPillarVb = root.createVertexBuffer(shPillarMesh.vertices);
+  const shPillarIb = root.createIndexBuffer(shPillarMesh.indices);
+  const shCubeVb = root.createVertexBuffer(shCubeMesh.vertices);
+  const shCubeIb = root.createIndexBuffer(shCubeMesh.indices);
+  const shFloorVb = root.createVertexBuffer(shFloorMesh.vertices);
+  const shFloorIb = root.createIndexBuffer(shFloorMesh.indices);
+
+  const shVpU = root.createUniform({
+    mvp: mat4Identity(),
+    model: mat4Identity(),
+    normalMat: new Float32Array(9),
+  });
+  const shFpU = root.createUniform({
+    lightViewProj: mat4Identity(),
+    camPos: d.vec3f(0, 3.6, 6.2),
+    isFloor: 0,
+    lightDir: d.vec3f(0.55, 0.82, 0.55),
+    visMode: 0,
+    albedo: d.vec3f(0.85, 0.72, 0.68),
+    texelSize: 1.0 / 512.0,
+  });
+
+  const shadowBindLayout = root.createBindGroupLayout({
+    shadowMap: { texture: '2d', unit: 0 },
+  });
+  const shadowBindGroup = root.createBindGroup(shadowBindLayout, {
+    shadowMap: shadowRt.texture,
+  });
+
+  let shTime = 0;
+  let shCamYaw = 0.45;
+  let shCamPitch = 0.54;
+  let shLightAngle = 2.08;
+  let shPaused = false;
+  let shVisMode = 0; // 0 = LIT+PCF, 1 = SHADOW MASK
+  const shProj = mat4Perspective(Math.PI / 4, ASPECT, 0.1, 80.0);
+  const shLightProj = mat4Ortho(-4.6, 4.6, -4.6, 4.6, 1.0, 24.0);
+
+  const simpleShadowExample: RunningExample = {
+    id: 'simple-shadow',
+    shortName: '19 Shadow',
+    title: '2-Pass Shadow Map (rendering/simple-shadow)',
+    officialPath: 'rendering/simple-shadow',
+    pipelineBadge: 'RSX 2-PASS SHADOW',
+    description: '512x512 offscreen RTT depth pass + 2x2 PCF real-time shadows',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => shadowMainPipe.info,
+    getStatusLine: () =>
+      `RTT 512x512 2x2 PCF | ${shVisMode === 0 ? 'LIT' : 'SHADOW MASK'} | ${shPaused ? 'PAUSED' : 'LIVE'}`,
+    getControlsHint: '[Stick] Orbit  [D-Pad L/R] Light  [X] Pause  [SQR] Mask',
+    stepAndRender(inp) {
+      if (inp.pressed.cross) shPaused = !shPaused;
+      if (inp.pressed.square) shVisMode = 1 - shVisMode;
+      if (inp.held.left) shLightAngle -= inp.dt * 1.3;
+      if (inp.held.right) shLightAngle += inp.dt * 1.3;
+      shCamYaw = (shCamYaw + inp.lx * inp.dt * 1.5) % (Math.PI * 2);
+      shCamPitch = Math.max(0.16, Math.min(1.18, shCamPitch - inp.ly * inp.dt * 1.0));
+      if (!shPaused) {
+        shTime = (shTime + inp.dt) % 1000;
+        if (!inp.held.left && !inp.held.right) {
+          shLightAngle = (shLightAngle + inp.dt * 0.25) % (Math.PI * 2);
+        }
+      }
+
+      // Directional sun orbiting overhead
+      const lDist = 11.0;
+      const lx = Math.cos(shLightAngle) * 6.4;
+      const ly = 8.4;
+      const lz = Math.sin(shLightAngle) * 6.4;
+      const lLen = Math.hypot(lx, ly, lz);
+      const lightDir = d.vec3f(lx / lLen, ly / lLen, lz / lLen);
+      const lightView = mat4LookAt([lx, ly, lz], [0, 0.4, 0], [0, 1, 0]);
+      const lightViewProj = mat4Mul(shLightProj, lightView);
+      void lDist;
+
+      // Camera view
+      const cDist = 8.0;
+      const cx = cDist * Math.sin(shCamYaw) * Math.cos(shCamPitch);
+      const cy = cDist * Math.sin(shCamPitch) + 0.55;
+      const cz = cDist * Math.cos(shCamYaw) * Math.cos(shCamPitch);
+      const camView = mat4LookAt([cx, cy, cz], [0, 0.65, 0], [0, 1, 0]);
+      const camViewProj = mat4Mul(shProj, camView);
+
+      // Scene objects (dynamic shadow casters + static floor)
+      const slabModel = mat4Mul(
+        mat4Translate(0, 1.25 + Math.sin(shTime * 1.5) * 0.22, 0),
+        mat4Mul(mat4RotateY(shTime * 0.75), mat4RotateX(Math.sin(shTime * 0.6) * 0.25)),
+      );
+      const pillarModel = mat4Translate(-1.85, 0.95, -0.75);
+      const orbitCubeModel = mat4Mul(
+        mat4Translate(Math.cos(shTime * 1.1) * 1.9, 0.85 + Math.cos(shTime * 2.0) * 0.25, Math.sin(shTime * 1.1) * 1.6),
+        mat4Mul(mat4RotateY(-shTime * 1.2), mat4RotateZ(shTime * 0.8)),
+      );
+      const floorModel = mat4Translate(0, 0, 0);
+
+      const casters = [
+        { vb: shSlabVb, ib: shSlabIb, count: shSlabMesh.indices.length, model: slabModel, albedo: d.vec3f(0.92, 0.42, 0.36) },
+        { vb: shPillarVb, ib: shPillarIb, count: shPillarMesh.indices.length, model: pillarModel, albedo: d.vec3f(0.32, 0.72, 0.96) },
+        { vb: shCubeVb, ib: shCubeIb, count: shCubeMesh.indices.length, model: orbitCubeModel, albedo: d.vec3f(0.98, 0.78, 0.22) },
+      ];
+
+      const state3d = {
+        depthTest: true,
+        depthWrite: true,
+        depthCompare: 'less' as const,
+        cullMode: 'back' as const,
+        frontFace: 'ccw' as const,
+      };
+
+      root.beginFrame([0.05, 0.07, 0.12, 1.0]);
+
+      // PASS 1: Render shadow casters into 512x512 Offscreen Shadow Map RTT (RGBA8 packed 24-bit depth)
+      root.beginRenderTarget(shadowRt, {
+        clearColor: [1.0, 1.0, 1.0, 1.0],
+        clearDepth: true,
+        clearStencil: false,
+      });
+      for (let i = 0; i < casters.length; i++) {
+        const obj = casters[i]!;
+        shVpU.patch({
+          mvp: mat4Mul(lightViewProj, obj.model),
+          model: obj.model,
+          normalMat: mat3NormalMatrix(obj.model),
+        });
+        shadowDepthPipe
+          .withUniforms({ vp: shVpU })
+          .withVertexLayout(mesh3dLayout, obj.vb)
+          .withIndexBuffer(obj.ib)
+          .withState(state3d)
+          .drawIndexed(obj.count);
+      }
+      root.endRenderTarget();
+
+      // PASS 2: Render full 3D scene from camera POV sampling 512x512 Shadow Map RTT with 2x2 PCF
+      shFpU.patch({
+        lightViewProj,
+        camPos: d.vec3f(cx, cy, cz),
+        lightDir,
+        visMode: shVisMode,
+        texelSize: 1.0 / 512.0,
+      });
+
+      // Draw floor receiving crisp real-time cast shadows
+      shVpU.patch({
+        mvp: mat4Mul(camViewProj, floorModel),
+        model: floorModel,
+        normalMat: mat3UpperLeft(floorModel),
+      });
+      shFpU.patch({ isFloor: 1.0, albedo: d.vec3f(0.68, 0.66, 0.84) });
+      shadowMainPipe
+        .withUniforms({ vp: shVpU, fp: shFpU })
+        .withBindGroup(shadowBindGroup)
+        .withVertexLayout(mesh3dLayout, shFloorVb)
+        .withIndexBuffer(shFloorIb)
+        .withState({ ...state3d, cullMode: 'none' })
+        .drawIndexed(shFloorMesh.indices.length);
+
+      // Draw lit + self-shadowed 3D objects
+      shFpU.patch({ isFloor: 0.0 });
+      for (let i = 0; i < casters.length; i++) {
+        const obj = casters[i]!;
+        shVpU.patch({
+          mvp: mat4Mul(camViewProj, obj.model),
+          model: obj.model,
+          normalMat: mat3NormalMatrix(obj.model),
+        });
+        shFpU.patch({ albedo: obj.albedo });
+        shadowMainPipe
+          .withUniforms({ vp: shVpU, fp: shFpU })
+          .withBindGroup(shadowBindGroup)
+          .withVertexLayout(mesh3dLayout, obj.vb)
+          .withIndexBuffer(obj.ib)
+          .withState(state3d)
+          .drawIndexed(obj.count);
+      }
+
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -1123,5 +1805,9 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     gradientTilesExample,
     oklabExample,
     discoExample,
+    stencilExample,
+    twoBoxesExample,
+    cubemapExample,
+    simpleShadowExample,
   ];
 }

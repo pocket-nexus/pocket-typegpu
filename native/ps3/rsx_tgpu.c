@@ -1,4 +1,4 @@
-/* PlayStation 3 RSX Programmable TypeGPU Execution Engine. */
+/* PlayStation 3 RSX Programmable TypeGPU Execution Engine (M2.2 Full 3D + RTT + CubeMap). */
 #include "rsx_tgpu.h"
 #include <malloc.h>
 #include <math.h>
@@ -29,6 +29,72 @@ static u32 pack_argb(float r, float g, float b, float a) {
   return ((u32)ai << 24) | ((u32)ri << 16) | ((u32)gi << 8) | (u32)bi;
 }
 
+static u32 standard_argb_remap(void) {
+  return ((GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_B_SHIFT) |
+          (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_G_SHIFT) |
+          (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_R_SHIFT) |
+          (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_A_SHIFT) |
+          (GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_B_SHIFT) |
+          (GCM_TEXTURE_REMAP_COLOR_G << GCM_TEXTURE_REMAP_COLOR_G_SHIFT) |
+          (GCM_TEXTURE_REMAP_COLOR_R << GCM_TEXTURE_REMAP_COLOR_R_SHIFT) |
+          (GCM_TEXTURE_REMAP_COLOR_A << GCM_TEXTURE_REMAP_COLOR_A_SHIFT));
+}
+
+static u32 map_cmp(uint8_t c) {
+  switch (c) {
+    case TGPU_CMP_LESS:     return GCM_LESS;
+    case TGPU_CMP_LEQUAL:   return GCM_LEQUAL;
+    case TGPU_CMP_GREATER:  return GCM_GREATER;
+    case TGPU_CMP_GEQUAL:   return GCM_GEQUAL;
+    case TGPU_CMP_EQUAL:    return GCM_EQUAL;
+    case TGPU_CMP_NOTEQUAL: return GCM_NOTEQUAL;
+    case TGPU_CMP_ALWAYS:   return GCM_ALWAYS;
+    case TGPU_CMP_NEVER:    return GCM_NEVER;
+    default:                return GCM_LESS;
+  }
+}
+
+static u32 map_stencil_op(uint8_t op) {
+  switch (op) {
+    case TGPU_STENCIL_KEEP:    return GCM_KEEP;
+    case TGPU_STENCIL_ZERO:    return GCM_ZERO;
+    case TGPU_STENCIL_REPLACE: return GCM_REPLACE;
+    case TGPU_STENCIL_INCR:    return GCM_INCR;
+    case TGPU_STENCIL_DECR:    return GCM_DECR;
+    case TGPU_STENCIL_INVERT:  return GCM_INVERT;
+    default:                   return GCM_KEEP;
+  }
+}
+
+static u8 map_topology(uint8_t topo) {
+  switch (topo) {
+    case TGPU_TOPO_LINES:  return GCM_TYPE_LINES;
+    case TGPU_TOPO_POINTS: return GCM_TYPE_POINTS;
+    default:               return GCM_TYPE_TRIANGLES;
+  }
+}
+
+static u32 map_color_mask(uint8_t m) {
+  u32 out = 0;
+  if (m & 1u) out |= GCM_COLOR_MASK_R;
+  if (m & 2u) out |= GCM_COLOR_MASK_G;
+  if (m & 4u) out |= GCM_COLOR_MASK_B;
+  if (m & 8u) out |= GCM_COLOR_MASK_A;
+  return out;
+}
+
+static u32 morton2d(u32 x, u32 y) {
+  u32 z = 0;
+  for (u32 bit = 0; bit < 12u; bit++) {
+    z |= ((x & (1u << bit)) << bit) | ((y & (1u << bit)) << (bit + 1u));
+  }
+  return z;
+}
+
+static bool is_power_of_two(uint32_t v) {
+  return v > 0u && (v & (v - 1u)) == 0u;
+}
+
 /* Strict-aliasing-safe FP vec4 uniform upload (ppu-gcc 13 safe). */
 static void set_fp_vec4(gcmContextData *ctx, const rsxFragmentProgram *fp,
                         const rsxProgramConst *param, const float val[4],
@@ -47,6 +113,27 @@ static void set_fp_vec4(gcmContextData *ctx, const rsxFragmentProgram *fp,
   }
 }
 
+void tgpu_rsx_default_state(TgpuPipelineState *out) {
+  if (!out) return;
+  memset(out, 0, sizeof *out);
+  out->depth_test = false;
+  out->depth_write = false;
+  out->depth_compare = TGPU_CMP_LESS;
+  out->color_write_mask = 0x0Fu;
+  out->stencil_enable = false;
+  out->stencil_func = TGPU_CMP_ALWAYS;
+  out->stencil_ref = 0;
+  out->stencil_read_mask = 0xFFu;
+  out->stencil_write_mask = 0xFFu;
+  out->stencil_fail_op = TGPU_STENCIL_KEEP;
+  out->stencil_zfail_op = TGPU_STENCIL_KEEP;
+  out->stencil_pass_op = TGPU_STENCIL_KEEP;
+  out->blend_mode = TGPU_BLEND_NONE;
+  out->cull_mode = TGPU_CULL_NONE;
+  out->front_face = TGPU_FRONT_CCW;
+  out->topology = TGPU_TOPO_TRIANGLES;
+}
+
 typedef struct {
   bool used;
   void *vp_copy;
@@ -58,7 +145,7 @@ typedef struct {
   u32 fp_offset;
   u32 fp_ucode_size;
   rsxProgramConst *fp_u[TGPU_MAX_CONST_SLOTS];
-  rsxProgramAttrib *fp_tex[4];
+  rsxProgramAttrib *fp_tex[TGPU_MAX_TEX_UNITS];
 } TgpuPipeline;
 
 typedef struct {
@@ -70,14 +157,38 @@ typedef struct {
 typedef struct {
   bool used;
   void *vram;
+  u32 offset;
+  uint32_t size;
+  uint32_t alloc_bytes;
+} TgpuVramBuf;
+
+typedef struct {
+  bool used;
+  void *vram;
+  u32 offset;
+  uint32_t size;
+  uint32_t alloc_bytes;
+  bool is_32bit;
+} TgpuIndexBuf;
+
+typedef struct {
+  bool used;
+  bool owns_vram;
+  bool is_cube;
+  bool linear;
+  bool repeat;
+  void *vram;
   uint32_t width;
   uint32_t height;
   uint32_t pitch;
+  uint32_t face_bytes;
   uint32_t vram_bytes;
   gcmTexture gcm;
 } TgpuTexture;
 
 typedef struct {
+  bool used;
+  bool has_depth;
   void *color_vram;
   void *depth_vram;
   u32 color_offset;
@@ -87,6 +198,7 @@ typedef struct {
   uint32_t width;
   uint32_t height;
   gcmTexture tex;
+  uint32_t tex_id;
   uint32_t vram_bytes;
 } TgpuRtt;
 
@@ -105,18 +217,43 @@ typedef struct {
   float u, v;
 } BlitVert;
 
+typedef enum {
+  TGPU_CMD_DRAW = 0,
+  TGPU_CMD_CLEAR = 1,
+  TGPU_CMD_BEGIN_RT = 2,
+  TGPU_CMD_END_RT = 3,
+} TgpuCmdKind;
+
 typedef struct {
+  TgpuCmdKind kind;
+  /* Clear / RT parameters */
+  uint32_t rt_id;
+  u32 clear_argb;
+  bool clear_color;
+  bool clear_depth;
+  bool clear_stencil;
+  uint8_t stencil_clear_val;
+
+  /* Draw parameters */
   uint32_t pipe_id;
   uint32_t vertex_count;
   uint32_t instance_count;
-  uint32_t vert_buf_id;
-  uint32_t inst_buf_id;
-  uint32_t tex0_id;
+  uint32_t first_elem;
+  uint32_t vert_buf_id;  /* legacy main-RAM vert buffer (boids) */
+  uint32_t inst_buf_id;  /* legacy main-RAM instance buffer (boids) */
+  uint32_t vbuf_id;      /* RSX VRAM persistent vertex buffer */
+  uint32_t ibuf_id;      /* RSX VRAM persistent index buffer */
+  uint32_t vertex_stride;
+  uint32_t attrib_count;
+  TgpuVertexAttrib attribs[TGPU_MAX_VERTEX_ATTRIBS];
+  uint32_t tex_ids[TGPU_MAX_TEX_UNITS];
+  int8_t tex_linear[TGPU_MAX_TEX_UNITS]; /* -1=default, 0=nearest, 1=linear */
   uint32_t vp_const_count;
   uint32_t fp_const_count;
   float vp_consts[TGPU_MAX_CONST_SLOTS * 4];
   float fp_consts[TGPU_MAX_CONST_SLOTS * 4];
-} TgpuDrawCmd;
+  TgpuPipelineState state;
+} TgpuCmd;
 
 struct tgpu_rsx {
   /* Built-in fullscreen blit shader for multi-res upscale */
@@ -137,34 +274,45 @@ struct tgpu_rsx {
 
   /* Offscreen render targets for 720p / 540p / 360p */
   TgpuRtt rtts[3]; /* 0=720p, 1=540p, 2=360p */
+  TgpuRtt user_rtts[TGPU_MAX_USER_RTTS];
 
   TgpuPipeline pipes[TGPU_MAX_PIPELINES];
   TgpuBuffer bufs[TGPU_MAX_BUFFERS];
+  TgpuVramBuf vbufs[TGPU_MAX_VBUFS];
+  TgpuIndexBuf ibufs[TGPU_MAX_IBUFS];
   TgpuTexture texs[TGPU_MAX_TEXTURES];
+
+  /* Stateful bindings during frame recording */
+  TgpuPipelineState cur_state;
+  uint32_t bound_tex[TGPU_MAX_TEX_UNITS];
+  int8_t bound_tex_linear[TGPU_MAX_TEX_UNITS];
 
   /* Frame command list */
   bool frame_active;
   bool frame_ready;
   u32 clear_argb;
   uint32_t scale_mode;
-  TgpuDrawCmd cmds[TGPU_MAX_DRAW_CMDS];
+  TgpuCmd cmds[TGPU_MAX_CMDS];
   uint32_t cmd_count;
 
   uint32_t base_vram_bytes;
   TgpuRsxStats stats;
 };
 
-static bool init_rtt(TgpuRtt *r, uint32_t w, uint32_t h) {
+static bool init_rtt(TgpuRtt *r, uint32_t w, uint32_t h, bool with_depth) {
   memset(r, 0, sizeof *r);
   r->width = w;
   r->height = h;
+  r->has_depth = with_depth;
   r->color_pitch = ((w * 4u) + 63u) & ~63u;
   r->depth_pitch = ((w * 4u) + 63u) & ~63u;
   uint32_t cbytes = r->color_pitch * h;
-  uint32_t dbytes = r->depth_pitch * h;
+  uint32_t dbytes = with_depth ? (r->depth_pitch * h) : 0u;
   r->color_vram = rsxMemalign(64, cbytes);
-  r->depth_vram = rsxMemalign(64, dbytes);
-  if (!r->color_vram || !r->depth_vram) {
+  if (with_depth) {
+    r->depth_vram = rsxMemalign(64, dbytes);
+  }
+  if (!r->color_vram || (with_depth && !r->depth_vram)) {
     if (r->color_vram) rsxFree(r->color_vram);
     if (r->depth_vram) rsxFree(r->depth_vram);
     memset(r, 0, sizeof *r);
@@ -172,29 +320,24 @@ static bool init_rtt(TgpuRtt *r, uint32_t w, uint32_t h) {
   }
   memset(r->color_vram, 0, cbytes);
   rsxAddressToOffset(r->color_vram, &r->color_offset);
-  rsxAddressToOffset(r->depth_vram, &r->depth_offset);
+  if (with_depth) {
+    rsxAddressToOffset(r->depth_vram, &r->depth_offset);
+  }
   r->vram_bytes = cbytes + dbytes;
 
   memset(&r->tex, 0, sizeof r->tex);
-  r->tex.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+  r->tex.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN | GCM_TEXTURE_FORMAT_NRM;
   r->tex.mipmap = 1;
   r->tex.dimension = GCM_TEXTURE_DIMS_2D;
   r->tex.cubemap = GCM_FALSE;
-  r->tex.remap =
-    ((GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_B_SHIFT) |
-     (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_G_SHIFT) |
-     (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_R_SHIFT) |
-     (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_A_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_B_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_G << GCM_TEXTURE_REMAP_COLOR_G_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_R << GCM_TEXTURE_REMAP_COLOR_R_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_A << GCM_TEXTURE_REMAP_COLOR_A_SHIFT));
+  r->tex.remap = standard_argb_remap();
   r->tex.width = (u16)w;
   r->tex.height = (u16)h;
   r->tex.depth = 1;
   r->tex.location = GCM_LOCATION_RSX;
   r->tex.pitch = r->color_pitch;
   r->tex.offset = r->color_offset;
+  r->used = true;
   return true;
 }
 
@@ -258,20 +401,25 @@ tgpu_rsx *tgpu_rsx_create(const void *blit_vp, size_t blit_vp_size,
   rsxAddressToOffset(e->inst_vb, &e->inst_vb_offset);
   e->base_vram_bytes += inst_bytes;
 
-  /* Offscreen RTTs: 720p, 540p, 360p */
+  /* Offscreen RTTs: 720p, 540p, 360p (all with Z24S8 depth/stencil) */
   static const uint32_t rtt_dims[3][2] = {
     {1280u, 720u},
     { 960u, 540u},
     { 640u, 360u},
   };
   for (int i = 0; i < 3; i++) {
-    if (!init_rtt(&e->rtts[i], rtt_dims[i][0], rtt_dims[i][1])) {
+    if (!init_rtt(&e->rtts[i], rtt_dims[i][0], rtt_dims[i][1], true)) {
       tgpu_rsx_destroy(e);
       return NULL;
     }
     e->base_vram_bytes += e->rtts[i].vram_bytes;
   }
 
+  tgpu_rsx_default_state(&e->cur_state);
+  for (uint32_t u = 0; u < TGPU_MAX_TEX_UNITS; u++) {
+    e->bound_tex[u] = 0;
+    e->bound_tex_linear[u] = -1;
+  }
   e->scale_mode = TGPU_SCALE_1080P;
   e->stats.vram_bytes = e->base_vram_bytes;
   return e;
@@ -291,10 +439,29 @@ void tgpu_rsx_reset(tgpu_rsx *e) {
     free(e->bufs[i].data);
     memset(&e->bufs[i], 0, sizeof e->bufs[i]);
   }
+  for (uint32_t i = 0; i < TGPU_MAX_VBUFS; i++) {
+    if (!e->vbufs[i].used) continue;
+    if (e->vbufs[i].vram) rsxFree(e->vbufs[i].vram);
+    memset(&e->vbufs[i], 0, sizeof e->vbufs[i]);
+  }
+  for (uint32_t i = 0; i < TGPU_MAX_IBUFS; i++) {
+    if (!e->ibufs[i].used) continue;
+    if (e->ibufs[i].vram) rsxFree(e->ibufs[i].vram);
+    memset(&e->ibufs[i], 0, sizeof e->ibufs[i]);
+  }
   for (uint32_t i = 0; i < TGPU_MAX_TEXTURES; i++) {
     if (!e->texs[i].used) continue;
-    if (e->texs[i].vram) rsxFree(e->texs[i].vram);
+    if (e->texs[i].owns_vram && e->texs[i].vram) rsxFree(e->texs[i].vram);
     memset(&e->texs[i], 0, sizeof e->texs[i]);
+  }
+  for (uint32_t i = 0; i < TGPU_MAX_USER_RTTS; i++) {
+    if (!e->user_rtts[i].used) continue;
+    free_rtt(&e->user_rtts[i]);
+  }
+  tgpu_rsx_default_state(&e->cur_state);
+  for (uint32_t u = 0; u < TGPU_MAX_TEX_UNITS; u++) {
+    e->bound_tex[u] = 0;
+    e->bound_tex_linear[u] = -1;
   }
   e->frame_active = false;
   e->frame_ready = false;
@@ -361,7 +528,7 @@ uint32_t tgpu_rsx_create_pipeline(tgpu_rsx *e,
     snprintf(name, sizeof name, "uC%u", (unsigned)k);
     p->fp_u[k] = rsxFragmentProgramGetConst(p->fp, name);
   }
-  for (uint32_t k = 0; k < 4; k++) {
+  for (uint32_t k = 0; k < TGPU_MAX_TEX_UNITS; k++) {
     char name[16];
     snprintf(name, sizeof name, "uTex%u", (unsigned)k);
     p->fp_tex[k] = rsxFragmentProgramGetAttrib(p->fp, name);
@@ -408,13 +575,83 @@ bool tgpu_rsx_write_buffer(tgpu_rsx *e, uint32_t buf_id, uint32_t offset,
   return true;
 }
 
+uint32_t tgpu_rsx_create_vertex_buffer(tgpu_rsx *e, const void *data, uint32_t byte_size) {
+  if (!e || byte_size == 0) return 0;
+  uint32_t slot = TGPU_MAX_VBUFS;
+  for (uint32_t i = 0; i < TGPU_MAX_VBUFS; i++) {
+    if (!e->vbufs[i].used) { slot = i; break; }
+  }
+  if (slot == TGPU_MAX_VBUFS) return 0;
+
+  uint32_t aligned = (byte_size + 63u) & ~63u;
+  void *vram = rsxMemalign(64, aligned);
+  if (!vram) return 0;
+  if (data) {
+    memcpy(vram, data, byte_size);
+  } else {
+    memset(vram, 0, aligned);
+  }
+  __asm__ volatile("sync" ::: "memory");
+
+  TgpuVramBuf *vb = &e->vbufs[slot];
+  vb->used = true;
+  vb->vram = vram;
+  vb->size = byte_size;
+  vb->alloc_bytes = aligned;
+  rsxAddressToOffset(vram, &vb->offset);
+  e->stats.buffers++;
+  e->stats.vram_bytes += aligned;
+  return slot + 1u;
+}
+
+bool tgpu_rsx_update_vertex_buffer(tgpu_rsx *e, uint32_t vbuf_id, uint32_t offset,
+                                   const void *data, uint32_t len) {
+  if (!e || vbuf_id == 0 || vbuf_id > TGPU_MAX_VBUFS || !data || len == 0) return false;
+  TgpuVramBuf *vb = &e->vbufs[vbuf_id - 1u];
+  if (!vb->used || offset + len > vb->size) return false;
+  memcpy((uint8_t *)vb->vram + offset, data, len);
+  __asm__ volatile("sync" ::: "memory");
+  return true;
+}
+
+uint32_t tgpu_rsx_create_index_buffer(tgpu_rsx *e, const void *data, uint32_t byte_size,
+                                      bool is_32bit) {
+  if (!e || !data || byte_size == 0) return 0;
+  uint32_t slot = TGPU_MAX_IBUFS;
+  for (uint32_t i = 0; i < TGPU_MAX_IBUFS; i++) {
+    if (!e->ibufs[i].used) { slot = i; break; }
+  }
+  if (slot == TGPU_MAX_IBUFS) return 0;
+
+  uint32_t aligned = (byte_size + 63u) & ~63u;
+  void *vram = rsxMemalign(64, aligned);
+  if (!vram) return 0;
+  memcpy(vram, data, byte_size);
+  __asm__ volatile("sync" ::: "memory");
+
+  TgpuIndexBuf *ib = &e->ibufs[slot];
+  ib->used = true;
+  ib->vram = vram;
+  ib->size = byte_size;
+  ib->alloc_bytes = aligned;
+  ib->is_32bit = is_32bit;
+  rsxAddressToOffset(vram, &ib->offset);
+  e->stats.buffers++;
+  e->stats.vram_bytes += aligned;
+  return slot + 1u;
+}
+
+static uint32_t alloc_tex_slot(tgpu_rsx *e) {
+  for (uint32_t i = 0; i < TGPU_MAX_TEXTURES; i++) {
+    if (!e->texs[i].used) return i;
+  }
+  return TGPU_MAX_TEXTURES;
+}
+
 uint32_t tgpu_rsx_create_texture(tgpu_rsx *e, uint32_t width, uint32_t height,
                                  bool linear, bool repeat) {
   if (!e || width == 0 || height == 0) return 0;
-  uint32_t slot = TGPU_MAX_TEXTURES;
-  for (uint32_t i = 0; i < TGPU_MAX_TEXTURES; i++) {
-    if (!e->texs[i].used) { slot = i; break; }
-  }
+  uint32_t slot = alloc_tex_slot(e);
   if (slot == TGPU_MAX_TEXTURES) return 0;
 
   TgpuTexture *t = &e->texs[slot];
@@ -429,27 +666,21 @@ uint32_t tgpu_rsx_create_texture(tgpu_rsx *e, uint32_t width, uint32_t height,
 
   u32 offset = 0;
   rsxAddressToOffset(t->vram, &offset);
-  t->gcm.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+  t->gcm.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN | GCM_TEXTURE_FORMAT_NRM;
   t->gcm.mipmap = 1;
   t->gcm.dimension = GCM_TEXTURE_DIMS_2D;
   t->gcm.cubemap = GCM_FALSE;
-  t->gcm.remap =
-    ((GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_B_SHIFT) |
-     (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_G_SHIFT) |
-     (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_R_SHIFT) |
-     (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_A_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_B_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_G << GCM_TEXTURE_REMAP_COLOR_G_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_R << GCM_TEXTURE_REMAP_COLOR_R_SHIFT) |
-     (GCM_TEXTURE_REMAP_COLOR_A << GCM_TEXTURE_REMAP_COLOR_A_SHIFT));
+  t->gcm.remap = standard_argb_remap();
   t->gcm.width = (u16)width;
   t->gcm.height = (u16)height;
   t->gcm.depth = 1;
   t->gcm.location = GCM_LOCATION_RSX;
   t->gcm.pitch = t->pitch;
   t->gcm.offset = offset;
-  (void)linear;
-  (void)repeat;
+  t->linear = linear;
+  t->repeat = repeat;
+  t->is_cube = false;
+  t->owns_vram = true;
 
   t->used = true;
   e->stats.textures++;
@@ -461,7 +692,7 @@ bool tgpu_rsx_upload_texture_rgba(tgpu_rsx *e, uint32_t tex_id,
                                   const uint8_t *rgba, uint32_t len) {
   if (!e || tex_id == 0 || tex_id > TGPU_MAX_TEXTURES || !rgba) return false;
   TgpuTexture *t = &e->texs[tex_id - 1u];
-  if (!t->used || len < t->width * t->height * 4u) return false;
+  if (!t->used || t->is_cube || !t->vram || len < t->width * t->height * 4u) return false;
   for (uint32_t y = 0; y < t->height; y++) {
     u32 *dst = (u32 *)((uint8_t *)t->vram + y * t->pitch);
     const uint8_t *src = rgba + y * t->width * 4u;
@@ -470,6 +701,7 @@ bool tgpu_rsx_upload_texture_rgba(tgpu_rsx *e, uint32_t tex_id,
       src += 4;
     }
   }
+  __asm__ volatile("sync" ::: "memory");
   return true;
 }
 
@@ -479,7 +711,8 @@ bool tgpu_rsx_sync_u32_grid_to_texture(tgpu_rsx *e, uint32_t tex_id, uint32_t bu
   TgpuTexture *t = &e->texs[tex_id - 1u];
   uint32_t cap = 0;
   const uint32_t *src = (const uint32_t *)tgpu_rsx_buffer_ptr(e, buf_id, &cap);
-  if (!t->used || !src || width > t->width || height > t->height || cap < width * height * 4u) {
+  if (!t->used || t->is_cube || !t->vram || !src || width > t->width || height > t->height ||
+      cap < width * height * 4u) {
     return false;
   }
   for (uint32_t y = 0; y < height; y++) {
@@ -491,7 +724,128 @@ bool tgpu_rsx_sync_u32_grid_to_texture(tgpu_rsx *e, uint32_t tex_id, uint32_t bu
       dst[x] = 0xFF000000u | (v << 16) | (v << 8) | v;
     }
   }
+  __asm__ volatile("sync" ::: "memory");
   return true;
+}
+
+static void swizzle_cube_faces(uint8_t *vram, uint32_t size, uint32_t face_bytes,
+                               const uint8_t *faces_rgba) {
+  const uint32_t face_src_bytes = size * size * 4u;
+  for (uint32_t f = 0; f < 6u; f++) {
+    u32 *dst = (u32 *)(vram + f * face_bytes);
+    const uint8_t *src_face = faces_rgba + f * face_src_bytes;
+    for (uint32_t y = 0; y < size; y++) {
+      const uint8_t *row = src_face + y * size * 4u;
+      for (uint32_t x = 0; x < size; x++) {
+        u32 idx = morton2d(x, y);
+        const uint8_t *px = row + x * 4u;
+        dst[idx] = ((u32)px[3] << 24) | ((u32)px[0] << 16) | ((u32)px[1] << 8) | (u32)px[2];
+      }
+    }
+  }
+  __asm__ volatile("sync" ::: "memory");
+}
+
+uint32_t tgpu_rsx_create_cube_texture(tgpu_rsx *e, uint32_t size,
+                                      const uint8_t *faces_rgba, uint32_t total_len,
+                                      bool linear) {
+  if (!e || size < 8u || size > 1024u || !is_power_of_two(size)) return 0;
+  uint32_t req = 6u * size * size * 4u;
+  if (faces_rgba && total_len < req) return 0;
+
+  uint32_t slot = alloc_tex_slot(e);
+  if (slot == TGPU_MAX_TEXTURES) return 0;
+
+  /* RSX NV40 hardware cubemaps require swizzled (Morton) format with 128-byte face alignment. */
+  uint32_t face_bytes = ((size * size * 4u) + 127u) & ~127u;
+  uint32_t total_vram = face_bytes * 6u;
+  uint8_t *vram = (uint8_t *)rsxMemalign(128, total_vram);
+  if (!vram) return 0;
+  memset(vram, 0, total_vram);
+  if (faces_rgba) {
+    swizzle_cube_faces(vram, size, face_bytes, faces_rgba);
+  }
+
+  TgpuTexture *t = &e->texs[slot];
+  memset(t, 0, sizeof *t);
+  u32 offset = 0;
+  rsxAddressToOffset(vram, &offset);
+
+  t->vram = vram;
+  t->width = size;
+  t->height = size;
+  t->pitch = 0;
+  t->face_bytes = face_bytes;
+  t->vram_bytes = total_vram;
+  t->linear = linear;
+  t->repeat = false;
+  t->is_cube = true;
+  t->owns_vram = true;
+
+  t->gcm.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_SWZ | GCM_TEXTURE_FORMAT_NRM;
+  t->gcm.mipmap = 1;
+  t->gcm.dimension = GCM_TEXTURE_DIMS_2D;
+  t->gcm.cubemap = GCM_TRUE;
+  t->gcm.remap = standard_argb_remap();
+  t->gcm.width = (u16)size;
+  t->gcm.height = (u16)size;
+  t->gcm.depth = 1;
+  t->gcm.location = GCM_LOCATION_RSX;
+  t->gcm.pitch = 0;
+  t->gcm.offset = offset;
+
+  t->used = true;
+  e->stats.textures++;
+  e->stats.vram_bytes += total_vram;
+  return slot + 1u;
+}
+
+bool tgpu_rsx_upload_cube_texture(tgpu_rsx *e, uint32_t tex_id,
+                                  const uint8_t *faces_rgba, uint32_t total_len) {
+  if (!e || tex_id == 0 || tex_id > TGPU_MAX_TEXTURES || !faces_rgba) return false;
+  TgpuTexture *t = &e->texs[tex_id - 1u];
+  if (!t->used || !t->is_cube || !t->vram) return false;
+  if (total_len < 6u * t->width * t->height * 4u) return false;
+  swizzle_cube_faces((uint8_t *)t->vram, t->width, t->face_bytes, faces_rgba);
+  return true;
+}
+
+uint32_t tgpu_rsx_create_render_target(tgpu_rsx *e, uint32_t width, uint32_t height,
+                                       bool with_depth, bool linear, uint32_t *out_tex_id) {
+  if (!e || width == 0 || height == 0 || width > 1920u || height > 1080u) return 0;
+  uint32_t rt_slot = TGPU_MAX_USER_RTTS;
+  for (uint32_t i = 0; i < TGPU_MAX_USER_RTTS; i++) {
+    if (!e->user_rtts[i].used) { rt_slot = i; break; }
+  }
+  if (rt_slot == TGPU_MAX_USER_RTTS) return 0;
+
+  uint32_t tex_slot = alloc_tex_slot(e);
+  if (tex_slot == TGPU_MAX_TEXTURES) return 0;
+
+  TgpuRtt *r = &e->user_rtts[rt_slot];
+  if (!init_rtt(r, width, height, with_depth)) return 0;
+
+  /* Expose RTT color buffer as a regular bindable texture handle (non-owning alias). */
+  TgpuTexture *t = &e->texs[tex_slot];
+  memset(t, 0, sizeof *t);
+  t->used = true;
+  t->owns_vram = false;
+  t->is_cube = false;
+  t->linear = linear;
+  t->repeat = false;
+  t->vram = r->color_vram;
+  t->width = width;
+  t->height = height;
+  t->pitch = r->color_pitch;
+  t->vram_bytes = 0;
+  t->gcm = r->tex;
+
+  r->tex_id = tex_slot + 1u;
+  if (out_tex_id) *out_tex_id = r->tex_id;
+
+  e->stats.textures++;
+  e->stats.vram_bytes += r->vram_bytes;
+  return rt_slot + 1u;
 }
 
 void tgpu_rsx_set_render_scale(tgpu_rsx *e, uint32_t scale_mode) {
@@ -506,6 +860,59 @@ void tgpu_rsx_begin_frame(tgpu_rsx *e, float clear_r, float clear_g, float clear
   e->frame_ready = false;
   e->clear_argb = pack_argb(clear_r, clear_g, clear_b, clear_a);
   e->cmd_count = 0;
+  tgpu_rsx_default_state(&e->cur_state);
+  for (uint32_t u = 0; u < TGPU_MAX_TEX_UNITS; u++) {
+    e->bound_tex[u] = 0;
+    e->bound_tex_linear[u] = -1;
+  }
+}
+
+void tgpu_rsx_set_state(tgpu_rsx *e, const TgpuPipelineState *state) {
+  if (!e || !state) return;
+  e->cur_state = *state;
+}
+
+void tgpu_rsx_bind_texture(tgpu_rsx *e, uint32_t unit, uint32_t tex_id, int8_t linear_override) {
+  if (!e || unit >= TGPU_MAX_TEX_UNITS) return;
+  e->bound_tex[unit] = tex_id;
+  e->bound_tex_linear[unit] = linear_override;
+}
+
+void tgpu_rsx_clear(tgpu_rsx *e, uint32_t argb,
+                    bool clear_color, bool clear_depth, bool clear_stencil,
+                    uint8_t stencil_val) {
+  if (!e || !e->frame_active || e->cmd_count >= TGPU_MAX_CMDS) return;
+  TgpuCmd *c = &e->cmds[e->cmd_count++];
+  memset(c, 0, sizeof *c);
+  c->kind = TGPU_CMD_CLEAR;
+  c->clear_argb = argb;
+  c->clear_color = clear_color;
+  c->clear_depth = clear_depth;
+  c->clear_stencil = clear_stencil;
+  c->stencil_clear_val = stencil_val;
+}
+
+void tgpu_rsx_begin_render_target(tgpu_rsx *e, uint32_t rt_id, uint32_t clear_argb,
+                                  bool clear_color, bool clear_depth, bool clear_stencil,
+                                  uint8_t stencil_val) {
+  if (!e || !e->frame_active || e->cmd_count >= TGPU_MAX_CMDS) return;
+  if (rt_id == 0 || rt_id > TGPU_MAX_USER_RTTS || !e->user_rtts[rt_id - 1u].used) return;
+  TgpuCmd *c = &e->cmds[e->cmd_count++];
+  memset(c, 0, sizeof *c);
+  c->kind = TGPU_CMD_BEGIN_RT;
+  c->rt_id = rt_id;
+  c->clear_argb = clear_argb;
+  c->clear_color = clear_color;
+  c->clear_depth = clear_depth;
+  c->clear_stencil = clear_stencil;
+  c->stencil_clear_val = stencil_val;
+}
+
+void tgpu_rsx_end_render_target(tgpu_rsx *e) {
+  if (!e || !e->frame_active || e->cmd_count >= TGPU_MAX_CMDS) return;
+  TgpuCmd *c = &e->cmds[e->cmd_count++];
+  memset(c, 0, sizeof *c);
+  c->kind = TGPU_CMD_END_RT;
 }
 
 void tgpu_rsx_draw(tgpu_rsx *e,
@@ -517,15 +924,22 @@ void tgpu_rsx_draw(tgpu_rsx *e,
                    uint32_t tex0_id,
                    const float *vp_consts, uint32_t vp_const_count,
                    const float *fp_consts, uint32_t fp_const_count) {
-  if (!e || !e->frame_active || e->cmd_count >= TGPU_MAX_DRAW_CMDS) return;
-  TgpuDrawCmd *c = &e->cmds[e->cmd_count++];
+  if (!e || !e->frame_active || e->cmd_count >= TGPU_MAX_CMDS) return;
+  TgpuCmd *c = &e->cmds[e->cmd_count++];
   memset(c, 0, sizeof *c);
+  c->kind = TGPU_CMD_DRAW;
   c->pipe_id = pipe_id;
   c->vertex_count = vertex_count;
   c->instance_count = instance_count == 0 ? 1u : instance_count;
   c->vert_buf_id = vert_buf_id;
   c->inst_buf_id = inst_buf_id;
-  c->tex0_id = tex0_id;
+  for (uint32_t u = 0; u < TGPU_MAX_TEX_UNITS; u++) {
+    c->tex_ids[u] = e->bound_tex[u];
+    c->tex_linear[u] = e->bound_tex_linear[u];
+  }
+  if (tex0_id != 0) {
+    c->tex_ids[0] = tex0_id;
+  }
   if (vp_consts && vp_const_count > 0) {
     if (vp_const_count > TGPU_MAX_CONST_SLOTS) vp_const_count = TGPU_MAX_CONST_SLOTS;
     c->vp_const_count = vp_const_count;
@@ -536,6 +950,54 @@ void tgpu_rsx_draw(tgpu_rsx *e,
     c->fp_const_count = fp_const_count;
     memcpy(c->fp_consts, fp_consts, fp_const_count * 16u);
   }
+  c->state = e->cur_state;
+}
+
+void tgpu_rsx_draw_3d(tgpu_rsx *e,
+                      uint32_t pipe_id,
+                      uint32_t vbuf_id,
+                      uint32_t vertex_stride,
+                      const TgpuVertexAttrib *attribs,
+                      uint32_t attrib_count,
+                      uint32_t ibuf_id,
+                      uint32_t count,
+                      uint32_t first,
+                      const uint32_t tex_ids[TGPU_MAX_TEX_UNITS],
+                      const int8_t tex_linear[TGPU_MAX_TEX_UNITS],
+                      const float *vp_consts, uint32_t vp_const_count,
+                      const float *fp_consts, uint32_t fp_const_count,
+                      const TgpuPipelineState *state_override) {
+  if (!e || !e->frame_active || e->cmd_count >= TGPU_MAX_CMDS) return;
+  TgpuCmd *c = &e->cmds[e->cmd_count++];
+  memset(c, 0, sizeof *c);
+  c->kind = TGPU_CMD_DRAW;
+  c->pipe_id = pipe_id;
+  c->vbuf_id = vbuf_id;
+  c->ibuf_id = ibuf_id;
+  c->vertex_stride = vertex_stride;
+  c->vertex_count = count;
+  c->instance_count = 1u;
+  c->first_elem = first;
+  if (attribs && attrib_count > 0) {
+    if (attrib_count > TGPU_MAX_VERTEX_ATTRIBS) attrib_count = TGPU_MAX_VERTEX_ATTRIBS;
+    c->attrib_count = attrib_count;
+    memcpy(c->attribs, attribs, attrib_count * sizeof(TgpuVertexAttrib));
+  }
+  for (uint32_t u = 0; u < TGPU_MAX_TEX_UNITS; u++) {
+    c->tex_ids[u] = (tex_ids && tex_ids[u] != 0) ? tex_ids[u] : e->bound_tex[u];
+    c->tex_linear[u] = tex_linear ? tex_linear[u] : e->bound_tex_linear[u];
+  }
+  if (vp_consts && vp_const_count > 0) {
+    if (vp_const_count > TGPU_MAX_CONST_SLOTS) vp_const_count = TGPU_MAX_CONST_SLOTS;
+    c->vp_const_count = vp_const_count;
+    memcpy(c->vp_consts, vp_consts, vp_const_count * 16u);
+  }
+  if (fp_consts && fp_const_count > 0) {
+    if (fp_const_count > TGPU_MAX_CONST_SLOTS) fp_const_count = TGPU_MAX_CONST_SLOTS;
+    c->fp_const_count = fp_const_count;
+    memcpy(c->fp_consts, fp_consts, fp_const_count * 16u);
+  }
+  c->state = state_override ? *state_override : e->cur_state;
 }
 
 void tgpu_rsx_end_frame(tgpu_rsx *e) {
@@ -544,11 +1006,11 @@ void tgpu_rsx_end_frame(tgpu_rsx *e) {
   e->frame_ready = true;
 }
 
-static void bind_surface(gcmContextData *ctx, u32 col_off, u32 col_pitch,
-                         u32 dep_off, u32 dep_pitch, u32 w, u32 h) {
+static void bind_surface_and_viewport(gcmContextData *ctx, u32 col_off, u32 col_pitch,
+                                      u32 dep_off, u32 dep_pitch, u32 w, u32 h) {
   gcmSurface sf;
   memset(&sf, 0, sizeof sf);
-  sf.colorFormat = GCM_SURFACE_X8R8G8B8;
+  sf.colorFormat = GCM_SURFACE_A8R8G8B8;
   sf.colorTarget = GCM_SURFACE_TARGET_0;
   sf.colorLocation[0] = GCM_LOCATION_RSX;
   sf.colorOffset[0] = col_off;
@@ -567,6 +1029,93 @@ static void bind_surface(gcmContextData *ctx, u32 col_off, u32 col_pitch,
   sf.height = (u16)h;
   rsxSetSurface(ctx, &sf);
   rsxSetViewportClip(ctx, 0, (u16)w, (u16)h);
+  rsxSetScissor(ctx, 0, 0, (u16)w, (u16)h);
+
+  /* WebGPU / TypeGPU NDC: +Y up, z mapped safely into [0, 1] */
+  f32 scale[4] = {(f32)w * 0.5f, -(f32)h * 0.5f, 0.5f, 0.0f};
+  f32 offset[4] = {(f32)w * 0.5f, (f32)h * 0.5f, 0.5f, 0.0f};
+  rsxSetViewport(ctx, 0, 0, (u16)w, (u16)h, 0.0f, 1.0f, scale, offset);
+  rsxSetZMinMaxControl(ctx, GCM_TRUE, GCM_FALSE, GCM_FALSE);
+}
+
+static void execute_clear(gcmContextData *gcm, u32 argb,
+                          bool clear_color, bool clear_depth, bool clear_stencil,
+                          uint8_t stencil_val) {
+  u32 mask = 0;
+  if (clear_color) {
+    rsxSetColorMask(gcm, GCM_COLOR_MASK_A | GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B);
+    rsxSetClearColor(gcm, argb);
+    mask |= GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A;
+  }
+  if (clear_depth || clear_stencil) {
+    if (clear_depth) {
+      rsxSetDepthWriteEnable(gcm, GCM_TRUE);
+      mask |= GCM_CLEAR_Z;
+    }
+    if (clear_stencil) {
+      rsxSetStencilMask(gcm, 0xFFu);
+      mask |= GCM_CLEAR_S;
+    }
+    rsxSetClearDepthStencil(gcm, 0xFFFFFF00u | (u32)stencil_val);
+  }
+  if (mask != 0u) {
+    rsxClearSurface(gcm, mask);
+  }
+}
+
+static void apply_pipeline_state(gcmContextData *gcm, const TgpuPipelineState *s) {
+  rsxSetColorMask(gcm, map_color_mask(s->color_write_mask));
+
+  rsxSetDepthTestEnable(gcm, s->depth_test ? GCM_TRUE : GCM_FALSE);
+  rsxSetDepthWriteEnable(gcm, s->depth_write ? GCM_TRUE : GCM_FALSE);
+  rsxSetDepthFunc(gcm, map_cmp(s->depth_compare));
+
+  if (s->stencil_enable) {
+    rsxSetStencilTestEnable(gcm, GCM_TRUE);
+    rsxSetStencilFunc(gcm, map_cmp(s->stencil_func), s->stencil_ref, s->stencil_read_mask);
+    rsxSetStencilMask(gcm, s->stencil_write_mask);
+    rsxSetStencilOp(gcm,
+                    map_stencil_op(s->stencil_fail_op),
+                    map_stencil_op(s->stencil_zfail_op),
+                    map_stencil_op(s->stencil_pass_op));
+  } else {
+    rsxSetStencilTestEnable(gcm, GCM_FALSE);
+    rsxSetStencilMask(gcm, 0xFFu);
+  }
+
+  if (s->blend_mode == TGPU_BLEND_ALPHA) {
+    rsxSetBlendEnable(gcm, GCM_TRUE);
+    rsxSetBlendFunc(gcm, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA,
+                    GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA);
+    rsxSetBlendEquation(gcm, GCM_FUNC_ADD, GCM_FUNC_ADD);
+  } else if (s->blend_mode == TGPU_BLEND_ADDITIVE) {
+    rsxSetBlendEnable(gcm, GCM_TRUE);
+    rsxSetBlendFunc(gcm, GCM_SRC_ALPHA, GCM_ONE, GCM_ONE, GCM_ONE);
+    rsxSetBlendEquation(gcm, GCM_FUNC_ADD, GCM_FUNC_ADD);
+  } else {
+    rsxSetBlendEnable(gcm, GCM_FALSE);
+  }
+
+  if (s->cull_mode == TGPU_CULL_NONE) {
+    rsxSetCullFaceEnable(gcm, GCM_FALSE);
+  } else {
+    rsxSetCullFaceEnable(gcm, GCM_TRUE);
+    rsxSetCullFace(gcm, s->cull_mode == TGPU_CULL_FRONT ? GCM_CULL_FRONT : GCM_CULL_BACK);
+    rsxSetFrontFace(gcm, s->front_face == TGPU_FRONT_CW ? GCM_FRONTFACE_CW : GCM_FRONTFACE_CCW);
+  }
+}
+
+static void reset_sane_2d_state(gcmContextData *gcm) {
+  rsxSetColorMask(gcm, GCM_COLOR_MASK_A | GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B);
+  rsxSetDepthTestEnable(gcm, GCM_FALSE);
+  rsxSetDepthWriteEnable(gcm, GCM_FALSE);
+  rsxSetDepthFunc(gcm, GCM_LESS);
+  rsxSetStencilTestEnable(gcm, GCM_FALSE);
+  rsxSetStencilMask(gcm, 0xFFu);
+  rsxSetCullFaceEnable(gcm, GCM_FALSE);
+  rsxSetBlendEnable(gcm, GCM_FALSE);
+  rsxSetAlphaTestEnable(gcm, GCM_FALSE);
+  rsxSetShadeModel(gcm, GCM_SHADE_MODEL_SMOOTH);
 }
 
 bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
@@ -577,44 +1126,65 @@ bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
   uint64_t t0 = now_us();
 
   const bool use_rtt = (e->scale_mode != TGPU_SCALE_1080P);
-  const TgpuRtt *rtt = use_rtt ? &e->rtts[e->scale_mode - 1u] : NULL;
-  const u32 ren_w = use_rtt ? rtt->width : surface->width;
-  const u32 ren_h = use_rtt ? rtt->height : surface->height;
+  const TgpuRtt *scale_rtt = use_rtt ? &e->rtts[e->scale_mode - 1u] : NULL;
+  const u32 main_col_off   = use_rtt ? scale_rtt->color_offset : surface->color_offset;
+  const u32 main_col_pitch = use_rtt ? scale_rtt->color_pitch  : surface->color_pitch;
+  const u32 main_dep_off   = use_rtt ? scale_rtt->depth_offset : surface->depth_offset;
+  const u32 main_dep_pitch = use_rtt ? scale_rtt->depth_pitch  : surface->depth_pitch;
+  const u32 ren_w          = use_rtt ? scale_rtt->width        : surface->width;
+  const u32 ren_h          = use_rtt ? scale_rtt->height       : surface->height;
 
-  if (use_rtt) {
-    bind_surface(gcm, rtt->color_offset, rtt->color_pitch,
-                 rtt->depth_offset, rtt->depth_pitch, ren_w, ren_h);
-  } else {
-    bind_surface(gcm, surface->color_offset, surface->color_pitch,
-                 surface->depth_offset, surface->depth_pitch, ren_w, ren_h);
-  }
-
-  rsxSetScissor(gcm, 0, 0, (u16)ren_w, (u16)ren_h);
-  rsxSetColorMask(gcm, GCM_COLOR_MASK_A | GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B);
-  rsxSetDepthTestEnable(gcm, GCM_FALSE);
-  rsxSetDepthWriteEnable(gcm, GCM_FALSE);
-  rsxSetCullFaceEnable(gcm, GCM_FALSE);
-  rsxSetBlendEnable(gcm, GCM_FALSE);
-  rsxSetAlphaTestEnable(gcm, GCM_FALSE);
-  rsxSetShadeModel(gcm, GCM_SHADE_MODEL_SMOOTH);
-  rsxSetClearColor(gcm, e->clear_argb);
-  rsxClearSurface(gcm, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
-
-  /* WebGPU / TypeGPU NDC: +Y up, z in [0, 1] */
-  f32 scale[4] = {(f32)ren_w * 0.5f, -(f32)ren_h * 0.5f, 0.5f, 0.0f};
-  f32 offset[4] = {(f32)ren_w * 0.5f, (f32)ren_h * 0.5f, 0.5f, 0.0f};
-  rsxSetViewport(gcm, 0, 0, (u16)ren_w, (u16)ren_h, 0.0f, 1.0f, scale, offset);
-  rsxSetZMinMaxControl(gcm, GCM_TRUE, GCM_FALSE, GCM_FALSE);
+  bind_surface_and_viewport(gcm, main_col_off, main_col_pitch,
+                            main_dep_off, main_dep_pitch, ren_w, ren_h);
+  reset_sane_2d_state(gcm);
+  execute_clear(gcm, e->clear_argb, true, true, true, 0u);
   rsxInvalidateVertexCache(gcm);
 
+  bool in_user_rt = false;
   uint32_t draws = 0;
   uint32_t tris = 0;
 
   for (uint32_t ci = 0; ci < e->cmd_count; ci++) {
-    const TgpuDrawCmd *c = &e->cmds[ci];
+    const TgpuCmd *c = &e->cmds[ci];
+
+    if (c->kind == TGPU_CMD_CLEAR) {
+      execute_clear(gcm, c->clear_argb, c->clear_color, c->clear_depth,
+                    c->clear_stencil, c->stencil_clear_val);
+      continue;
+    }
+
+    if (c->kind == TGPU_CMD_BEGIN_RT) {
+      if (c->rt_id == 0 || c->rt_id > TGPU_MAX_USER_RTTS) continue;
+      const TgpuRtt *ur = &e->user_rtts[c->rt_id - 1u];
+      if (!ur->used) continue;
+      u32 doff = ur->has_depth ? ur->depth_offset : main_dep_off;
+      u32 dpitch = ur->has_depth ? ur->depth_pitch : main_dep_pitch;
+      bind_surface_and_viewport(gcm, ur->color_offset, ur->color_pitch,
+                                doff, dpitch, ur->width, ur->height);
+      execute_clear(gcm, c->clear_argb, c->clear_color,
+                    ur->has_depth && c->clear_depth,
+                    ur->has_depth && c->clear_stencil,
+                    c->stencil_clear_val);
+      in_user_rt = true;
+      continue;
+    }
+
+    if (c->kind == TGPU_CMD_END_RT) {
+      if (in_user_rt) {
+        rsxInvalidateTextureCache(gcm, GCM_INVALIDATE_TEXTURE);
+        bind_surface_and_viewport(gcm, main_col_off, main_col_pitch,
+                                  main_dep_off, main_dep_pitch, ren_w, ren_h);
+        in_user_rt = false;
+      }
+      continue;
+    }
+
+    /* TGPU_CMD_DRAW */
     if (c->pipe_id == 0 || c->pipe_id > TGPU_MAX_PIPELINES) continue;
     const TgpuPipeline *p = &e->pipes[c->pipe_id - 1u];
     if (!p->used) continue;
+
+    apply_pipeline_state(gcm, &c->state);
 
     /* Load Vertex Program & upload VP uniforms (c[0..vp_const_count-1]) */
     rsxLoadVertexProgram(gcm, p->vp, p->vp_ucode);
@@ -630,16 +1200,27 @@ bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
     }
     rsxLoadFragmentProgramLocation(gcm, p->fp, p->fp_offset, GCM_LOCATION_RSX);
 
-    /* Optional Texture 0 binding */
-    if (c->tex0_id > 0 && c->tex0_id <= TGPU_MAX_TEXTURES && e->texs[c->tex0_id - 1u].used) {
-      TgpuTexture *tex = &e->texs[c->tex0_id - 1u];
-      u8 unit = (p->fp_tex[0] && p->fp_tex[0]->index != 0xFFFFFFFFu) ? (u8)p->fp_tex[0]->index : 0;
-      rsxInvalidateTextureCache(gcm, GCM_INVALIDATE_TEXTURE);
+    /* Multi-texture binding (unit 0..3) */
+    bool tex_bound_any = false;
+    for (uint32_t u = 0; u < TGPU_MAX_TEX_UNITS; u++) {
+      uint32_t tid = c->tex_ids[u];
+      if (tid == 0 || tid > TGPU_MAX_TEXTURES || !e->texs[tid - 1u].used) continue;
+      if (!tex_bound_any) {
+        rsxInvalidateTextureCache(gcm, GCM_INVALIDATE_TEXTURE);
+        tex_bound_any = true;
+      }
+      TgpuTexture *tex = &e->texs[tid - 1u];
+      u8 unit = (p->fp_tex[u] && p->fp_tex[u]->index != 0xFFFFFFFFu)
+                  ? (u8)p->fp_tex[u]->index
+                  : (u8)u;
+      bool use_linear = (c->tex_linear[u] >= 0) ? (c->tex_linear[u] != 0) : tex->linear;
+      u8 filt = use_linear ? GCM_TEXTURE_LINEAR : GCM_TEXTURE_NEAREST;
+      u8 wrap = (!tex->is_cube && tex->repeat) ? GCM_TEXTURE_REPEAT : GCM_TEXTURE_CLAMP_TO_EDGE;
       rsxLoadTexture(gcm, unit, &tex->gcm);
-      rsxTextureControl(gcm, unit, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
-      rsxTextureFilter(gcm, unit, 0, GCM_TEXTURE_NEAREST, GCM_TEXTURE_NEAREST, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
-      rsxTextureWrapMode(gcm, unit, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE,
-                         GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
+      rsxTextureControl(gcm, unit, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
+      rsxTextureFilter(gcm, unit, 0, filt, filt, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
+      rsxTextureWrapMode(gcm, unit, wrap, wrap, GCM_TEXTURE_CLAMP_TO_EDGE,
+                         0, GCM_TEXTURE_ZFUNC_LESS, 0);
     }
 
     /* Disable all vertex attrib arrays first */
@@ -647,8 +1228,32 @@ bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
       rsxBindVertexArrayAttrib(gcm, a, 0, 0, 0, 0, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
     }
 
-    if (c->inst_buf_id != 0) {
-      /* Instanced draw path (e.g., Boids: 3 local vec2f verts * 1000 instances) */
+    u8 prim_type = map_topology(c->state.topology);
+
+    if (c->vbuf_id != 0 && c->vbuf_id <= TGPU_MAX_VBUFS && e->vbufs[c->vbuf_id - 1u].used) {
+      /* Persistent RSX VRAM Vertex Buffer + arbitrary Vertex Layout + optional 16/32-bit IBO */
+      const TgpuVramBuf *vb = &e->vbufs[c->vbuf_id - 1u];
+      for (uint32_t ai = 0; ai < c->attrib_count; ai++) {
+        const TgpuVertexAttrib *at = &c->attribs[ai];
+        if (at->vreg >= 16u || at->comps == 0u || at->comps > 4u) continue;
+        u8 dt = (at->type == 1u) ? GCM_VERTEX_DATA_TYPE_U8 : GCM_VERTEX_DATA_TYPE_F32;
+        rsxBindVertexArrayAttrib(gcm, at->vreg, 0, vb->offset + at->offset,
+                                 (u8)c->vertex_stride, at->comps, dt, GCM_LOCATION_RSX);
+      }
+
+      if (c->ibuf_id != 0 && c->ibuf_id <= TGPU_MAX_IBUFS && e->ibufs[c->ibuf_id - 1u].used) {
+        const TgpuIndexBuf *ib = &e->ibufs[c->ibuf_id - 1u];
+        u32 elem_bytes = ib->is_32bit ? 4u : 2u;
+        u32 idx_off = ib->offset + c->first_elem * elem_bytes;
+        u8 idx_type = ib->is_32bit ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B;
+        rsxDrawIndexArray(gcm, prim_type, idx_off, c->vertex_count, idx_type, GCM_LOCATION_RSX);
+      } else {
+        rsxDrawVertexArray(gcm, prim_type, c->first_elem, c->vertex_count);
+      }
+      draws++;
+      if (prim_type == GCM_TYPE_TRIANGLES) tris += c->vertex_count / 3u;
+    } else if (c->inst_buf_id != 0) {
+      /* Legacy instanced draw path (e.g., Boids: 3 local vec2f verts * 1000 instances) */
       uint32_t vcap = 0, icap = 0;
       const float *vptr = (const float *)tgpu_rsx_buffer_ptr(e, c->vert_buf_id, &vcap);
       const float *iptr = (const float *)tgpu_rsx_buffer_ptr(e, c->inst_buf_id, &icap);
@@ -676,41 +1281,39 @@ bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
       }
       __asm__ volatile("sync" ::: "memory");
 
-      /* Bind @location(0)=v (v[0]), @location(1)=center (v[1]), @location(2)=velocity (v[2]) */
       rsxBindVertexArrayAttrib(gcm, 0, 0, e->inst_vb_offset + 0u,  sizeof(InstVert), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
       rsxBindVertexArrayAttrib(gcm, 1, 0, e->inst_vb_offset + 8u,  sizeof(InstVert), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
       rsxBindVertexArrayAttrib(gcm, 2, 0, e->inst_vb_offset + 16u, sizeof(InstVert), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-      rsxDrawVertexArray(gcm, GCM_TYPE_TRIANGLES, 0, n_inst * c->vertex_count);
+      rsxDrawVertexArray(gcm, prim_type, 0, n_inst * c->vertex_count);
       draws++;
-      tris += (n_inst * c->vertex_count) / 3u;
+      if (prim_type == GCM_TYPE_TRIANGLES) tris += (n_inst * c->vertex_count) / 3u;
     } else {
       /* Built-in vertex_index draw (v[0].x = 0, 1, 2, ...) */
       uint32_t vcnt = c->vertex_count > TGPU_MAX_VID_VERTS ? TGPU_MAX_VID_VERTS : c->vertex_count;
       rsxBindVertexArrayAttrib(gcm, 0, 0, e->vid_vb_offset, sizeof(VidVert), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-      rsxDrawVertexArray(gcm, GCM_TYPE_TRIANGLES, 0, vcnt);
+      rsxDrawVertexArray(gcm, prim_type, 0, vcnt);
       draws++;
-      tris += vcnt / 3u;
+      if (prim_type == GCM_TYPE_TRIANGLES) tris += vcnt / 3u;
     }
   }
 
-  /* Hardware bilinear upscale from offscreen RTT -> native 1920x1080 backbuffer */
+  /* Restore clean 2D state before upscale blit & PocketJS 2D HUD pass! */
+  reset_sane_2d_state(gcm);
+
   if (use_rtt) {
-    bind_surface(gcm, surface->color_offset, surface->color_pitch,
-                 surface->depth_offset, surface->depth_pitch,
-                 surface->width, surface->height);
-    rsxSetScissor(gcm, 0, 0, (u16)surface->width, (u16)surface->height);
-    f32 s1080[4] = {(f32)surface->width * 0.5f, -(f32)surface->height * 0.5f, 0.5f, 0.0f};
-    f32 o1080[4] = {(f32)surface->width * 0.5f, (f32)surface->height * 0.5f, 0.5f, 0.0f};
-    rsxSetViewport(gcm, 0, 0, (u16)surface->width, (u16)surface->height, 0.0f, 1.0f, s1080, o1080);
+    /* Hardware bilinear upscale from offscreen scale RTT -> native 1920x1080 backbuffer */
+    bind_surface_and_viewport(gcm, surface->color_offset, surface->color_pitch,
+                              surface->depth_offset, surface->depth_pitch,
+                              surface->width, surface->height);
 
     rsxInvalidateTextureCache(gcm, GCM_INVALIDATE_TEXTURE);
     rsxLoadVertexProgram(gcm, e->blit_vp, e->blit_vp_ucode);
     rsxLoadFragmentProgramLocation(gcm, e->blit_fp, e->blit_fp_offset, GCM_LOCATION_RSX);
 
     u8 unit = (e->blit_src_tex && e->blit_src_tex->index != 0xFFFFFFFFu) ? (u8)e->blit_src_tex->index : 0;
-    gcmTexture rtt_tex = rtt->tex;
+    gcmTexture rtt_tex = scale_rtt->tex;
     rsxLoadTexture(gcm, unit, &rtt_tex);
-    rsxTextureControl(gcm, unit, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
+    rsxTextureControl(gcm, unit, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
     rsxTextureFilter(gcm, unit, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
     rsxTextureWrapMode(gcm, unit, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE,
                        GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
@@ -721,6 +1324,11 @@ bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
     rsxBindVertexArrayAttrib(gcm, 0, 0, e->blit_vb_offset + 0u,  sizeof(BlitVert), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
     rsxBindVertexArrayAttrib(gcm, 8, 0, e->blit_vb_offset + 16u, sizeof(BlitVert), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
     rsxDrawVertexArray(gcm, GCM_TYPE_TRIANGLES, 0, 6);
+  } else if (in_user_rt) {
+    /* Safety guard: if JS forgot endRenderTarget(), restore main backbuffer before HUD */
+    bind_surface_and_viewport(gcm, surface->color_offset, surface->color_pitch,
+                              surface->depth_offset, surface->depth_pitch,
+                              surface->width, surface->height);
   }
 
   /* Cleanly unbind vertex attributes before PocketJS 2D UI pass runs */

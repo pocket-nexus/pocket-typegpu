@@ -2,13 +2,21 @@
 
 > **Bring [TypeGPU](https://docs.swmansion.com/TypeGPU/) (`'use gpu'` TypeScript shaders & compute) to consoles and handhelds with no browser and no WebGPU/wgpu — starting on real PlayStation 3 hardware (RSX NV40 + Cell 6×SPU).**
 
-Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **15 ported official TypeGPU examples live at 1080p HDMI output** (actively advancing along [`ROADMAP.md`](ROADMAP.md)).
+Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **19 ported official TypeGPU examples live at 1080p HDMI output** (actively advancing along [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
 ## Live PlayStation 3 Hardware Gallery (`1920×1080` HDMI Captures)
 
 All screenshots below are **real, unedited framebuffer captures** from a PlayStation 3 Slim (CECH-2512B, 4.81 CEX, RSX NV40 + 6× Cell SPU), compiled directly from [`examples/shaders/*.tgpu.ts`](examples/shaders/) with zero hand-written WGSL or assembly:
+
+| `rendering/cubemap-reflection` (**60 FPS @ 1080p**, Swizzled RSX `CUBE`) | `rendering/simple-shadow` (**30 FPS @ 1080p**, 2-Pass Shadow Map RTT) |
+|---|---|
+| ![CubeMap Reflection on PS3](docs/images/18-cubemap.jpg) | ![2-Pass Shadow Map on PS3](docs/images/19-shadow.jpg) |
+
+| `rendering/two-boxes` (**44 FPS @ 1080p**, 3D IBO + Z24S8 Depth) | `simple/stencil` (**30 FPS @ 1080p**, Hardware Z24S8 Stencil Mask) |
+|---|---|
+| ![Two Boxes 3D on PS3](docs/images/17-two-boxes.jpg) | ![Stencil Mask on PS3](docs/images/16-stencil.jpg) |
 
 | `rendering/jelly-slider` (**33 FPS**, Beer-Lambert + Fresnel) | `rendering/ray-marching` (**15 FPS**, SDF + Soft Shadows) |
 |---|---|
@@ -87,6 +95,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full multi-target hardw
 | 13 | [`simple/gradient-tiles`](examples/shaders/gradient-tiles.tgpu.ts) | VP `22i/6r` · FP `93i/13r` (`switch` + `fwidth` Grout) | `1080p` | **60 FPS** (`16.7 ms`) |
 | 14 | [`simple/oklab`](examples/shaders/oklab.tgpu.ts) | VP `22i/6r` · FP `456i/27r` (`@typegpu/color` + `fwidth`) | `1080p` | **17 FPS** (`58.4 ms`) |
 | 15 | [`rendering/disco`](examples/shaders/disco.tgpu.ts) | VP `22i/6r` · FP `353i/17r` (`switch` + `LOOP` + `DDX`/`DDY`) | `720p→1080p` | **30 FPS** (`33.4 ms`) |
+| 16 | [`simple/stencil`](examples/shaders/stencil.tgpu.ts) | VP `14i/4r` · FP `130i/13r` (HW Z24S8 Stencil Mask) | `1080p` | **30 FPS** (`33.4 ms`) |
+| 17 | [`rendering/two-boxes`](examples/shaders/two-boxes.tgpu.ts) | VP `29i/8r` · FP `152i/20r` (3D IBO + `mat4x4f` + Z24S8) | `1080p` | **44 FPS** (`22.8 ms`) |
+| 18 | [`rendering/cubemap-reflection`](examples/shaders/cubemap-reflection.tgpu.ts) | Skybox (`14i`/`11i`) + Mesh (`28i`/`65i`, Swizzled RSX `CUBE`) | `1080p` | **60 FPS** (`16.7 ms`) |
+| 19 | [`rendering/simple-shadow`](examples/shaders/simple-shadow.tgpu.ts) | 2-Pass: Depth RTT (`12i`/`18i`) + Main 2×2 PCF (`28i`/`210i`) | `1080p` | **30 FPS** (`33.4 ms`) |
 
 ---
 
@@ -117,9 +129,10 @@ pocket-typegpu/
 │       ├── runtime/                 # TypeGPU-compatible JS runtime shim (QuickJS)
 │       └── cli.ts                   # End-to-end shader compiler & target auditor
 ├── examples/
-│   ├── shaders/*.tgpu.ts            # 15 official TypeGPU examples in 'use gpu' TS
+│   ├── shaders/*.tgpu.ts            # 19 official TypeGPU examples in 'use gpu' TS
+│   ├── mesh3d.ts                    # Procedural 3D meshes & mat4/cubemap builders
 │   ├── catalog.ts                   # Example pipeline & feature manifest
-│   └── runners.ts                   # Interactive DualShock 3 runners for all 15 demos
+│   └── runners.ts                   # Interactive DualShock 3 runners for all 19 demos
 ├── native/ps3/                      # Standalone PS3 Homebrew (TGPU00001)
 │   ├── rsx_tgpu.{h,c}               # Dynamic RSX NV40 pipeline + multi-res RTT engine
 │   ├── tgpu_spu.{h,c}               # Cell 6xSPU compute pool host controller
@@ -144,7 +157,7 @@ Requires [Bun](https://bun.sh), Docker (`hldtux/ps3dev:latest` for `cgcomp`/`ppu
 # 1. Run compiler & multi-target unit tests
 bun test
 
-# 2. Transpile all 15 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
+# 2. Transpile all 19 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
 bun run compile:shaders
 
 # 3. Inspect PS3 / Vita / 3DS / PSP compatibility matrix
@@ -159,7 +172,7 @@ PS3_IP=192.168.8.143 bun run deploy:ps3
 ```
 
 ### DualShock 3 Controls
-- **`L1 / R1`**: Switch between all 15 official TypeGPU examples
+- **`L1 / R1`**: Switch between all 19 official TypeGPU examples
 - **`○` (Circle)**: Cycle live render scale (`1080p` / `720p` / `540p` / `360p` → 1080p RSX upscale)
 - **`SELECT`**: Toggle 3× Retina telemetry HUD
 - **`× / □ / △ / D-Pad / Sticks`**: Per-example live controls (drag Jelly Slider spring physics, swap Vaporrave `tgpu.slot` Circles/Grid, cycle Boids presets & palettes, paint live cells in Game of Life, orbit Ray Marching / Phong / Clouds, switch Physarum Slime Mold colonies)

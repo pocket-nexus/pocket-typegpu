@@ -1,4 +1,4 @@
-/* PlayStation 3 RSX Programmable TypeGPU Execution Engine. */
+/* PlayStation 3 RSX Programmable TypeGPU Execution Engine (M2.2 Full 3D + RTT + CubeMap). */
 #pragma once
 #include "rsx_driver.h"
 #include <rsx/rsx.h>
@@ -8,11 +8,16 @@
 
 typedef struct tgpu_rsx tgpu_rsx;
 
-#define TGPU_MAX_PIPELINES    32u
-#define TGPU_MAX_BUFFERS      32u
-#define TGPU_MAX_TEXTURES     16u
-#define TGPU_MAX_CONST_SLOTS  16u
-#define TGPU_MAX_DRAW_CMDS    32u
+#define TGPU_MAX_PIPELINES      64u
+#define TGPU_MAX_BUFFERS        64u
+#define TGPU_MAX_VBUFS          32u
+#define TGPU_MAX_IBUFS          32u
+#define TGPU_MAX_TEXTURES       32u
+#define TGPU_MAX_USER_RTTS      8u
+#define TGPU_MAX_CONST_SLOTS    24u
+#define TGPU_MAX_CMDS           128u
+#define TGPU_MAX_VERTEX_ATTRIBS 8u
+#define TGPU_MAX_TEX_UNITS      4u
 
 enum {
   TGPU_SCALE_1080P = 0, /* Native 1920x1080 (direct to TV backbuffer) */
@@ -20,6 +25,77 @@ enum {
   TGPU_SCALE_540P  = 2, /*  960x540 offscreen RTT -> hardware bilinear upscale */
   TGPU_SCALE_360P  = 3, /*  640x360 offscreen RTT -> hardware bilinear upscale */
 };
+
+enum {
+  TGPU_CMP_LESS     = 0,
+  TGPU_CMP_LEQUAL   = 1,
+  TGPU_CMP_GREATER  = 2,
+  TGPU_CMP_GEQUAL   = 3,
+  TGPU_CMP_EQUAL    = 4,
+  TGPU_CMP_NOTEQUAL = 5,
+  TGPU_CMP_ALWAYS   = 6,
+  TGPU_CMP_NEVER    = 7,
+};
+
+enum {
+  TGPU_STENCIL_KEEP    = 0,
+  TGPU_STENCIL_ZERO    = 1,
+  TGPU_STENCIL_REPLACE = 2,
+  TGPU_STENCIL_INCR    = 3,
+  TGPU_STENCIL_DECR    = 4,
+  TGPU_STENCIL_INVERT  = 5,
+};
+
+enum {
+  TGPU_BLEND_NONE     = 0,
+  TGPU_BLEND_ALPHA    = 1,
+  TGPU_BLEND_ADDITIVE = 2,
+};
+
+enum {
+  TGPU_CULL_NONE  = 0,
+  TGPU_CULL_BACK  = 1,
+  TGPU_CULL_FRONT = 2,
+};
+
+enum {
+  TGPU_FRONT_CCW = 0,
+  TGPU_FRONT_CW  = 1,
+};
+
+enum {
+  TGPU_TOPO_TRIANGLES = 0,
+  TGPU_TOPO_LINES     = 1,
+  TGPU_TOPO_POINTS    = 2,
+};
+
+typedef struct {
+  bool depth_test;
+  bool depth_write;
+  uint8_t depth_compare;     /* TGPU_CMP_* */
+  uint8_t color_write_mask;  /* bit0=R, bit1=G, bit2=B, bit3=A (0xF = RGBA, 0 = none) */
+  bool stencil_enable;
+  uint8_t stencil_func;      /* TGPU_CMP_* */
+  uint8_t stencil_ref;       /* 0..255 */
+  uint8_t stencil_read_mask;
+  uint8_t stencil_write_mask;
+  uint8_t stencil_fail_op;   /* TGPU_STENCIL_* */
+  uint8_t stencil_zfail_op;  /* TGPU_STENCIL_* */
+  uint8_t stencil_pass_op;   /* TGPU_STENCIL_* */
+  uint8_t blend_mode;        /* TGPU_BLEND_* */
+  uint8_t cull_mode;         /* TGPU_CULL_* */
+  uint8_t front_face;        /* TGPU_FRONT_* */
+  uint8_t topology;          /* TGPU_TOPO_* */
+} TgpuPipelineState;
+
+typedef struct {
+  uint8_t vreg;    /* RSX vertex attribute register 0..15 */
+  uint8_t comps;   /* 1..4 components */
+  uint8_t type;    /* 0 = f32, 1 = u8 */
+  uint8_t _pad;
+  uint16_t offset; /* byte offset within vertex stride */
+  uint16_t _pad2;
+} TgpuVertexAttrib;
 
 typedef struct {
   uint32_t draw_calls;
@@ -35,6 +111,8 @@ typedef struct {
   uint32_t textures;
 } TgpuRsxStats;
 
+void tgpu_rsx_default_state(TgpuPipelineState *out);
+
 tgpu_rsx *tgpu_rsx_create(const void *blit_vp, size_t blit_vp_size,
                           const void *blit_fp, size_t blit_fp_size);
 void tgpu_rsx_reset(tgpu_rsx *eng);
@@ -45,30 +123,55 @@ uint32_t tgpu_rsx_create_pipeline(tgpu_rsx *eng,
                                   const void *vpo_data, size_t vpo_size,
                                   const void *fpo_data, size_t fpo_size);
 
-/* Storage / Vertex buffer (128-byte aligned main RAM, zero-copy DMA for Cell 6xSPU). */
+/* Main-RAM Storage / Compute buffer (128-byte aligned, zero-copy DMA for Cell 6xSPU). */
 uint32_t tgpu_rsx_create_buffer(tgpu_rsx *eng, uint32_t byte_size);
 void *tgpu_rsx_buffer_ptr(tgpu_rsx *eng, uint32_t buf_id, uint32_t *out_size);
 bool tgpu_rsx_write_buffer(tgpu_rsx *eng, uint32_t buf_id, uint32_t offset,
                            const void *data, uint32_t len);
 
-/* 2D RGBA8 Linear texture in RSX VRAM. Returns 1-based id or 0. */
+/* Persistent RSX VRAM Vertex Buffers & 16/32-bit Index Buffers. */
+uint32_t tgpu_rsx_create_vertex_buffer(tgpu_rsx *eng, const void *data, uint32_t byte_size);
+bool tgpu_rsx_update_vertex_buffer(tgpu_rsx *eng, uint32_t vbuf_id, uint32_t offset,
+                                   const void *data, uint32_t len);
+uint32_t tgpu_rsx_create_index_buffer(tgpu_rsx *eng, const void *data, uint32_t byte_size,
+                                      bool is_32bit);
+
+/* 2D RGBA8 Linear texture & Hardware Swizzled CubeMap in RSX VRAM. Returns 1-based id or 0. */
 uint32_t tgpu_rsx_create_texture(tgpu_rsx *eng, uint32_t width, uint32_t height,
                                  bool linear, bool repeat);
 bool tgpu_rsx_upload_texture_rgba(tgpu_rsx *eng, uint32_t tex_id,
                                   const uint8_t *rgba, uint32_t len);
-/* Fast native pack: converts u32 grid buffer (0..255 cell state) directly into RSX texture VRAM. */
 bool tgpu_rsx_sync_u32_grid_to_texture(tgpu_rsx *eng, uint32_t tex_id, uint32_t buf_id,
                                        uint32_t width, uint32_t height);
 
-/* Frame recording (invoked from JS TypeGPU runtime). */
+/* Hardware RSX CubeMap (6 contiguous size*size RGBA8 faces: +X, -X, +Y, -Y, +Z, -Z; size power-of-2). */
+uint32_t tgpu_rsx_create_cube_texture(tgpu_rsx *eng, uint32_t size,
+                                      const uint8_t *faces_rgba, uint32_t total_len,
+                                      bool linear);
+bool tgpu_rsx_upload_cube_texture(tgpu_rsx *eng, uint32_t tex_id,
+                                  const uint8_t *faces_rgba, uint32_t total_len);
+
+/* User Offscreen Render Target (RGBA8 color + optional Z24S8 depth/stencil).
+ * Returns 1-based rt_id or 0, and outputs a 1-based tex_id usable on sampler unit 0..3. */
+uint32_t tgpu_rsx_create_render_target(tgpu_rsx *eng, uint32_t width, uint32_t height,
+                                       bool with_depth, bool linear, uint32_t *out_tex_id);
+
+/* Frame & multi-pass command recording (invoked from JS TypeGPU runtime). */
 void tgpu_rsx_set_render_scale(tgpu_rsx *eng, uint32_t scale_mode);
 void tgpu_rsx_begin_frame(tgpu_rsx *eng, float clear_r, float clear_g, float clear_b, float clear_a);
 
-/* Record a TypeGPU render pass draw command.
- * - If inst_buf_id == 0: draws `vertex_count` vertices using built-in vertex_index stream (v[0].x = vid).
- * - If inst_buf_id != 0: expands `instance_count` boid/instanced triangles from vert_buf_id (vec2f * vertex_count)
- *   + inst_buf_id (vec2f center + vec2f velocity per instance) into RSX VRAM and draws via compiled VP/FP.
- */
+void tgpu_rsx_set_state(tgpu_rsx *eng, const TgpuPipelineState *state);
+void tgpu_rsx_bind_texture(tgpu_rsx *eng, uint32_t unit, uint32_t tex_id, int8_t linear_override);
+void tgpu_rsx_clear(tgpu_rsx *eng, uint32_t argb,
+                    bool clear_color, bool clear_depth, bool clear_stencil,
+                    uint8_t stencil_val);
+
+void tgpu_rsx_begin_render_target(tgpu_rsx *eng, uint32_t rt_id, uint32_t clear_argb,
+                                  bool clear_color, bool clear_depth, bool clear_stencil,
+                                  uint8_t stencil_val);
+void tgpu_rsx_end_render_target(tgpu_rsx *eng);
+
+/* Backward-compatible draw command (vid stream or legacy boids instanced path). */
 void tgpu_rsx_draw(tgpu_rsx *eng,
                    uint32_t pipe_id,
                    uint32_t vertex_count,
@@ -78,6 +181,22 @@ void tgpu_rsx_draw(tgpu_rsx *eng,
                    uint32_t tex0_id,
                    const float *vp_consts, uint32_t vp_const_count,
                    const float *fp_consts, uint32_t fp_const_count);
+
+/* Full 3D draw command (arbitrary VBO + vertexLayout + optional IBO + multi-texture + full 3D state). */
+void tgpu_rsx_draw_3d(tgpu_rsx *eng,
+                      uint32_t pipe_id,
+                      uint32_t vbuf_id,
+                      uint32_t vertex_stride,
+                      const TgpuVertexAttrib *attribs,
+                      uint32_t attrib_count,
+                      uint32_t ibuf_id,
+                      uint32_t count,
+                      uint32_t first,
+                      const uint32_t tex_ids[TGPU_MAX_TEX_UNITS],
+                      const int8_t tex_linear[TGPU_MAX_TEX_UNITS],
+                      const float *vp_consts, uint32_t vp_const_count,
+                      const float *fp_consts, uint32_t fp_const_count,
+                      const TgpuPipelineState *state_override);
 
 void tgpu_rsx_end_frame(tgpu_rsx *eng);
 

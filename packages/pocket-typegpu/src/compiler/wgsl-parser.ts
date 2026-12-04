@@ -305,12 +305,12 @@ class Parser {
       this.expect('>');
       return { kind: 'array', elem, length };
     }
-    if (name === 'texture_2d') {
+    if (name === 'texture_2d' || name === 'texture_cube') {
       this.expect('<');
       const inner = this.expectIdent();
       this.expect('>');
       const scalar = SCALAR_MAP[inner] ?? 'f32';
-      return { kind: 'texture_2d', scalar };
+      return { kind: name, scalar };
     }
     if (name === 'sampler') {
       return { kind: 'sampler' };

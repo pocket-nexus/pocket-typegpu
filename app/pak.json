@@ -126,5 +126,53 @@
   {
     "key": "shaders/disco.fpo",
     "file": "../generated/shaders/disco.fpo"
+  },
+  {
+    "key": "shaders/stencil.vpo",
+    "file": "../generated/shaders/stencil.vpo"
+  },
+  {
+    "key": "shaders/stencil.fpo",
+    "file": "../generated/shaders/stencil.fpo"
+  },
+  {
+    "key": "shaders/two_boxes.vpo",
+    "file": "../generated/shaders/two_boxes.vpo"
+  },
+  {
+    "key": "shaders/two_boxes.fpo",
+    "file": "../generated/shaders/two_boxes.fpo"
+  },
+  {
+    "key": "shaders/cubemap_skybox.vpo",
+    "file": "../generated/shaders/cubemap_skybox.vpo"
+  },
+  {
+    "key": "shaders/cubemap_skybox.fpo",
+    "file": "../generated/shaders/cubemap_skybox.fpo"
+  },
+  {
+    "key": "shaders/cubemap_mesh.vpo",
+    "file": "../generated/shaders/cubemap_mesh.vpo"
+  },
+  {
+    "key": "shaders/cubemap_mesh.fpo",
+    "file": "../generated/shaders/cubemap_mesh.fpo"
+  },
+  {
+    "key": "shaders/shadow_depth.vpo",
+    "file": "../generated/shaders/shadow_depth.vpo"
+  },
+  {
+    "key": "shaders/shadow_depth.fpo",
+    "file": "../generated/shaders/shadow_depth.fpo"
+  },
+  {
+    "key": "shaders/shadow_main.vpo",
+    "file": "../generated/shaders/shadow_main.vpo"
+  },
+  {
+    "key": "shaders/shadow_main.fpo",
+    "file": "../generated/shaders/shadow_main.fpo"
   }
 ]

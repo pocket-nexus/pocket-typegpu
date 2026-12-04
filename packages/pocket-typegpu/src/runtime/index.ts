@@ -1,5 +1,6 @@
 /**
  * pocket-typegpu Runtime Shim (TypeGPU-compatible API running on PS3 QuickJS + RSX NV40 + Cell 6xSPU).
+ * M2.2: Full 3D RSX Pipeline State, BindGroups, Vertex/Index Buffers, Offscreen RTTs & Hardware CubeMaps.
  */
 
 import { TGPU_MANIFEST } from '../../../../generated/manifest.ts';
@@ -7,6 +8,59 @@ import type { UniformValue, Vec2f, Vec3f, Vec4f } from './data.ts';
 export { d } from './data.ts';
 
 export type RenderScaleName = '1080p' | '720p' | '540p' | '360p';
+
+export type CompareFunction =
+  | 'less'
+  | 'lequal'
+  | 'less-equal'
+  | 'greater'
+  | 'gequal'
+  | 'greater-equal'
+  | 'equal'
+  | 'not-equal'
+  | 'always'
+  | 'never';
+
+export type StencilOperation = 'keep' | 'zero' | 'replace' | 'incr' | 'decr' | 'invert';
+export type BlendMode = 'none' | 'alpha' | 'additive';
+export type CullMode = 'none' | 'back' | 'front';
+export type FrontFace = 'ccw' | 'cw';
+export type PrimitiveTopology = 'triangle-list' | 'line-list' | 'point-list';
+
+export interface StencilStateOptions {
+  enable?: boolean;
+  func?: CompareFunction;
+  ref?: number;
+  readMask?: number;
+  writeMask?: number;
+  failOp?: StencilOperation;
+  zFailOp?: StencilOperation;
+  passOp?: StencilOperation;
+}
+
+export interface PipelineStateOptions {
+  depthTest?: boolean;
+  depthWrite?: boolean;
+  depthCompare?: CompareFunction;
+  colorWrite?: boolean | number;
+  stencil?: StencilStateOptions;
+  blend?: BlendMode;
+  cullMode?: CullMode;
+  frontFace?: FrontFace;
+  topology?: PrimitiveTopology;
+}
+
+export interface VertexAttribDescriptor {
+  vreg: number;
+  comps: 1 | 2 | 3 | 4;
+  type?: 'f32' | 'u8';
+  offset: number;
+}
+
+export interface VertexLayoutDescriptor {
+  stride: number;
+  attribs: readonly VertexAttribDescriptor[];
+}
 
 export interface TgpuNativeStats {
   drawCalls: number;
@@ -27,7 +81,37 @@ interface NativeTgpuBridge {
   createPipeline(vpo: Uint8Array, fpo: Uint8Array): number;
   createBuffer(byteSize: number): number;
   writeBuffer(bufId: number, offset: number, data: ArrayBufferView): boolean;
+  createVertexBuffer(dataOrBytes: ArrayBufferView | number): number;
+  updateVertexBuffer(vbufId: number, offset: number, data: ArrayBufferView): boolean;
+  createIndexBuffer(data: ArrayBufferView, is32Bit?: boolean): number;
   createTexture(w: number, h: number, linear: boolean, repeat: boolean): number;
+  uploadTexture(texId: number, rgba: Uint8Array): boolean;
+  createCubeTexture(size: number, facesRgba: Uint8Array, linear?: boolean): number;
+  uploadCubeTexture(texId: number, facesRgba: Uint8Array): boolean;
+  createRenderTarget(
+    w: number,
+    h: number,
+    withDepth?: boolean,
+    linear?: boolean,
+  ): { rtId: number; texId: number } | null;
+  beginRenderTarget(
+    rtId: number,
+    clearArgb: number,
+    clearColor: boolean,
+    clearDepth: boolean,
+    clearStencil: boolean,
+    stencilVal?: number,
+  ): void;
+  endRenderTarget(): void;
+  clear(
+    argb: number,
+    clearColor: boolean,
+    clearDepth: boolean,
+    clearStencil: boolean,
+    stencilVal?: number,
+  ): void;
+  bindTexture(unit: number, texId: number, linear?: boolean): void;
+  setState(state?: PipelineStateOptions): void;
   syncGridToTexture(texId: number, bufId: number, w: number, h: number): boolean;
   dispatchCompute(
     kernelId: number,
@@ -53,6 +137,21 @@ interface NativeTgpuBridge {
     fpConsts: Float32Array,
     fpSlots: number,
   ): void;
+  draw3D(
+    pipeId: number,
+    vbufId: number,
+    stride: number,
+    attribs: readonly VertexAttribDescriptor[],
+    ibufId: number,
+    count: number,
+    first: number,
+    texIds: readonly number[],
+    vpConsts: Float32Array,
+    vpSlots: number,
+    fpConsts: Float32Array,
+    fpSlots: number,
+    state?: PipelineStateOptions,
+  ): void;
   endFrame(): void;
   nowMs(): number;
   getStats(): TgpuNativeStats;
@@ -77,6 +176,14 @@ function getNative(): NativeTgpuBridge {
   return globalThis.__tgpu;
 }
 
+export function packArgbHex(rgba: readonly [number, number, number, number]): number {
+  const r = Math.max(0, Math.min(255, Math.round(rgba[0] * 255)));
+  const g = Math.max(0, Math.min(255, Math.round(rgba[1] * 255)));
+  const b = Math.max(0, Math.min(255, Math.round(rgba[2] * 255)));
+  const a = Math.max(0, Math.min(255, Math.round(rgba[3] * 255)));
+  return (((a << 24) | (r << 16) | (g << 8) | b) >>> 0);
+}
+
 export type ResourceReader = (key: string) => Uint8Array;
 
 export interface PocketTgpuUniform<T extends Record<string, unknown>> {
@@ -91,11 +198,61 @@ export interface PocketTgpuBuffer {
   write(data: ArrayBufferView, offset?: number): void;
 }
 
+export interface PocketTgpuVertexBuffer {
+  readonly id: number;
+  readonly byteSize: number;
+  update(data: ArrayBufferView, offset?: number): void;
+}
+
+export interface PocketTgpuIndexBuffer {
+  readonly id: number;
+  readonly indexCount: number;
+  readonly is32Bit: boolean;
+}
+
 export interface PocketTgpuTexture {
   readonly id: number;
   readonly width: number;
   readonly height: number;
+  readonly isCube?: boolean;
+  uploadRgba?(rgba: Uint8Array): void;
   syncFromU32Buffer(buf: PocketTgpuBuffer): void;
+}
+
+export interface PocketTgpuCubeTexture extends PocketTgpuTexture {
+  readonly size: number;
+  readonly isCube: true;
+  uploadFaces(facesRgba: Uint8Array): void;
+}
+
+export interface PocketTgpuRenderTarget {
+  readonly rtId: number;
+  readonly width: number;
+  readonly height: number;
+  readonly withDepth: boolean;
+  readonly texture: PocketTgpuTexture;
+}
+
+export type BindGroupLayoutEntry =
+  | { uniform: unknown; stage?: 'vertex' | 'fragment' | 'all' }
+  | { texture: '2d' | 'cube'; unit?: number }
+  | { sampler: 'filtering' | 'non-filtering' };
+
+export interface PocketTgpuBindGroupLayout<
+  T extends Record<string, BindGroupLayoutEntry> = Record<string, BindGroupLayoutEntry>,
+> {
+  readonly entries: T;
+}
+
+export type BindGroupResource =
+  | PocketTgpuUniform<Record<string, unknown>>
+  | PocketTgpuTexture
+  | PocketTgpuCubeTexture
+  | { readonly sampler: true };
+
+export interface PocketTgpuBindGroup {
+  readonly layout: PocketTgpuBindGroupLayout;
+  readonly resources: Record<string, BindGroupResource>;
 }
 
 export interface CompiledPipelineInfo {
@@ -110,6 +267,7 @@ export interface CompiledPipelineInfo {
 }
 
 export type UniformFieldMeta = {
+  readonly uniform?: string;
   readonly field: string;
   readonly type?: string;
   readonly slot: number;
@@ -124,8 +282,6 @@ function packMatrixColumns(
   rows: number,
   arr: Float32Array | readonly number[],
 ) {
-  // Support both tightly packed column-major (e.g. 9 floats for mat3x3f, 16 for mat4x4f)
-  // and std140 padded column-major (12 floats for mat3x3f).
   const stride = arr.length >= cols * 4 ? 4 : rows;
   for (let c = 0; c < cols; c++) {
     const dstBase = (startSlot + c) * 4;
@@ -147,11 +303,18 @@ export function packUniforms(
   if (!src) return;
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i]!;
-    const raw = f.field ? src[f.field] : src.value;
+    let raw: unknown;
+    if (f.field) {
+      raw = src[f.field];
+      if (raw === undefined && f.uniform && typeof src[f.uniform] === 'object' && src[f.uniform] !== null) {
+        raw = (src[f.uniform] as Record<string, unknown>)[f.field];
+      }
+    } else {
+      raw = f.uniform && src[f.uniform] !== undefined ? src[f.uniform] : src.value;
+    }
     if (raw === undefined) continue;
     const base = f.slot * 4 + f.comp;
 
-    // Matrix uniform packing (mat2x2f -> 2 float4 slots, mat3x3f -> 3 float4 slots, mat4x4f -> 4 float4 slots)
     const matMatch = f.type ? /^mat([234])x([234])f?$/.exec(f.type) : null;
     const matCols = matMatch
       ? Number(matMatch[1])
@@ -202,24 +365,30 @@ export class PocketTgpuRenderPipeline {
   private readonly fpSlots: number;
   private readonly vpMeta: readonly UniformFieldMeta[];
   private readonly fpMeta: readonly UniformFieldMeta[];
-  private readonly vpBuf = new Float32Array(64);
-  private readonly fpBuf = new Float32Array(64);
+  private readonly vpBuf = new Float32Array(96);
+  private readonly fpBuf = new Float32Array(96);
 
   private boundVpUniform?: Record<string, unknown>;
   private boundFpUniform?: Record<string, unknown>;
   private boundVertBuf = 0;
   private boundInstBuf = 0;
-  private boundTex0 = 0;
+  private boundVramVbuf = 0;
+  private boundVramIbuf = 0;
+  private boundLayout?: VertexLayoutDescriptor;
+  private readonly boundTexIds = [0, 0, 0, 0];
+  private boundState?: PipelineStateOptions;
 
   constructor(
     meta: (typeof TGPU_MANIFEST.pipelines)[number],
     nativeId: number,
+    defaultState?: PipelineStateOptions,
   ) {
     this.nativeId = nativeId;
     this.vpSlots = meta.vpUniformSlots;
     this.fpSlots = meta.fpUniformSlots;
     this.vpMeta = meta.vpUniforms;
     this.fpMeta = meta.fpUniforms;
+    this.boundState = defaultState;
     this.info = {
       id: meta.id,
       vpInstr: meta.vpInstr,
@@ -232,12 +401,41 @@ export class PocketTgpuRenderPipeline {
     };
   }
 
+  withState(state?: PipelineStateOptions): this {
+    this.boundState = state;
+    return this;
+  }
+
   withUniforms(opts: {
     vp?: PocketTgpuUniform<Record<string, unknown>>;
     fp?: PocketTgpuUniform<Record<string, unknown>>;
   }): this {
-    this.boundVpUniform = opts.vp?.values;
-    this.boundFpUniform = opts.fp?.values;
+    if (opts.vp !== undefined) this.boundVpUniform = opts.vp.values;
+    if (opts.fp !== undefined) this.boundFpUniform = opts.fp.values;
+    return this;
+  }
+
+  withBindGroup(bg: PocketTgpuBindGroup): this {
+    let nextTexUnit = 0;
+    for (const [key, entry] of Object.entries(bg.layout.entries)) {
+      const res = bg.resources[key];
+      if (!res) continue;
+      if ('uniform' in entry && 'values' in res) {
+        const vals = (res as PocketTgpuUniform<Record<string, unknown>>).values;
+        const stage = entry.stage ?? 'all';
+        if (stage === 'vertex' || stage === 'all') {
+          this.boundVpUniform = { ...(this.boundVpUniform ?? {}), ...vals, [key]: vals };
+        }
+        if (stage === 'fragment' || stage === 'all') {
+          this.boundFpUniform = { ...(this.boundFpUniform ?? {}), ...vals, [key]: vals };
+        }
+      } else if ('texture' in entry && 'id' in res) {
+        const unit = entry.unit ?? nextTexUnit++;
+        if (unit >= 0 && unit < 4) {
+          this.boundTexIds[unit] = (res as PocketTgpuTexture).id;
+        }
+      }
+    }
     return this;
   }
 
@@ -251,8 +449,21 @@ export class PocketTgpuRenderPipeline {
     return this;
   }
 
-  withTexture(tex: PocketTgpuTexture): this {
-    this.boundTex0 = tex.id;
+  withVertexLayout(layout: VertexLayoutDescriptor, vbuf: PocketTgpuVertexBuffer): this {
+    this.boundLayout = layout;
+    this.boundVramVbuf = vbuf.id;
+    return this;
+  }
+
+  withIndexBuffer(ibuf: PocketTgpuIndexBuffer): this {
+    this.boundVramIbuf = ibuf.id;
+    return this;
+  }
+
+  withTexture(tex: PocketTgpuTexture, unit = 0): this {
+    if (unit >= 0 && unit < 4) {
+      this.boundTexIds[unit] = tex.id;
+    }
     return this;
   }
 
@@ -260,17 +471,86 @@ export class PocketTgpuRenderPipeline {
     const n = getNative();
     if (this.vpSlots > 0) packUniforms(this.vpBuf, this.vpMeta, this.boundVpUniform);
     if (this.fpSlots > 0) packUniforms(this.fpBuf, this.fpMeta, this.boundFpUniform);
+    if (this.boundState) {
+      n.setState(this.boundState);
+    }
+    if (this.boundVramVbuf > 0 && this.boundLayout) {
+      n.draw3D(
+        this.nativeId,
+        this.boundVramVbuf,
+        this.boundLayout.stride,
+        this.boundLayout.attribs,
+        0,
+        vertexCount,
+        0,
+        this.boundTexIds,
+        this.vpBuf,
+        this.vpSlots,
+        this.fpBuf,
+        this.fpSlots,
+        this.boundState,
+      );
+      return;
+    }
     n.draw(
       this.nativeId,
       vertexCount,
       instanceCount,
       this.boundVertBuf,
       this.boundInstBuf,
-      this.boundTex0,
+      this.boundTexIds[0]!,
       this.vpBuf,
       this.vpSlots,
       this.fpBuf,
       this.fpSlots,
+    );
+  }
+
+  drawIndexed(indexCount: number, firstIndex = 0): void {
+    const n = getNative();
+    if (!this.boundLayout || this.boundVramVbuf === 0 || this.boundVramIbuf === 0) {
+      throw new Error(`pocket-typegpu: drawIndexed requires vertexLayout, vertexBuffer and indexBuffer`);
+    }
+    if (this.vpSlots > 0) packUniforms(this.vpBuf, this.vpMeta, this.boundVpUniform);
+    if (this.fpSlots > 0) packUniforms(this.fpBuf, this.fpMeta, this.boundFpUniform);
+    n.draw3D(
+      this.nativeId,
+      this.boundVramVbuf,
+      this.boundLayout.stride,
+      this.boundLayout.attribs,
+      this.boundVramIbuf,
+      indexCount,
+      firstIndex,
+      this.boundTexIds,
+      this.vpBuf,
+      this.vpSlots,
+      this.fpBuf,
+      this.fpSlots,
+      this.boundState,
+    );
+  }
+
+  drawVertices(vertexCount: number, firstVertex = 0): void {
+    const n = getNative();
+    if (!this.boundLayout || this.boundVramVbuf === 0) {
+      throw new Error(`pocket-typegpu: drawVertices requires vertexLayout and vertexBuffer`);
+    }
+    if (this.vpSlots > 0) packUniforms(this.vpBuf, this.vpMeta, this.boundVpUniform);
+    if (this.fpSlots > 0) packUniforms(this.fpBuf, this.fpMeta, this.boundFpUniform);
+    n.draw3D(
+      this.nativeId,
+      this.boundVramVbuf,
+      this.boundLayout.stride,
+      this.boundLayout.attribs,
+      0,
+      vertexCount,
+      firstVertex,
+      this.boundTexIds,
+      this.vpBuf,
+      this.vpSlots,
+      this.fpBuf,
+      this.fpSlots,
+      this.boundState,
     );
   }
 }
@@ -308,6 +588,7 @@ export class PocketTgpuComputePipeline {
 
 export class PocketTgpuRoot {
   private readonly readResource: ResourceReader;
+  private readonly nativePipeCache = new Map<string, number>();
   private readonly pipelineCache = new Map<string, PocketTgpuRenderPipeline>();
 
   constructor(readResource: ResourceReader) {
@@ -327,6 +608,19 @@ export class PocketTgpuRoot {
     };
   }
 
+  createBindGroupLayout<T extends Record<string, BindGroupLayoutEntry>>(
+    entries: T,
+  ): PocketTgpuBindGroupLayout<T> {
+    return { entries };
+  }
+
+  createBindGroup<T extends Record<string, BindGroupLayoutEntry>>(
+    layout: PocketTgpuBindGroupLayout<T>,
+    resources: Record<keyof T, BindGroupResource>,
+  ): PocketTgpuBindGroup {
+    return { layout, resources: resources as Record<string, BindGroupResource> };
+  }
+
   createBuffer(byteSize: number, initial?: ArrayBufferView): PocketTgpuBuffer {
     const n = getNative();
     const id = n.createBuffer(byteSize);
@@ -341,36 +635,125 @@ export class PocketTgpuRoot {
     };
   }
 
+  createVertexBuffer(data: ArrayBufferView): PocketTgpuVertexBuffer {
+    const n = getNative();
+    const id = n.createVertexBuffer(data);
+    if (id === 0) throw new Error(`pocket-typegpu: failed to allocate VRAM vertex buffer (${data.byteLength} B)`);
+    return {
+      id,
+      byteSize: data.byteLength,
+      update(next: ArrayBufferView, offset = 0) {
+        n.updateVertexBuffer(id, offset, next);
+      },
+    };
+  }
+
+  createIndexBuffer(data: Uint16Array | Uint32Array): PocketTgpuIndexBuffer {
+    const n = getNative();
+    const is32Bit = data instanceof Uint32Array;
+    const id = n.createIndexBuffer(data, is32Bit);
+    if (id === 0) throw new Error(`pocket-typegpu: failed to allocate VRAM index buffer (${data.byteLength} B)`);
+    return {
+      id,
+      indexCount: data.length,
+      is32Bit,
+    };
+  }
+
   createTexture(opts: {
     size: [number, number];
     linear?: boolean;
     repeat?: boolean;
+    rgba?: Uint8Array;
   }): PocketTgpuTexture {
     const n = getNative();
     const [w, h] = opts.size;
     const id = n.createTexture(w, h, opts.linear ?? false, opts.repeat ?? false);
     if (id === 0) throw new Error(`pocket-typegpu: failed to allocate texture ${w}x${h}`);
+    if (opts.rgba) n.uploadTexture(id, opts.rgba);
     return {
       id,
       width: w,
       height: h,
+      uploadRgba(rgba: Uint8Array) {
+        n.uploadTexture(id, rgba);
+      },
       syncFromU32Buffer(buf: PocketTgpuBuffer) {
         n.syncGridToTexture(id, buf.id, w, h);
       },
     };
   }
 
-  createRenderPipeline(pipelineId: string): PocketTgpuRenderPipeline {
-    const cached = this.pipelineCache.get(pipelineId);
-    if (cached) return cached;
+  createCubeTexture(
+    size: number,
+    facesRgba: Uint8Array,
+    linear = true,
+  ): PocketTgpuCubeTexture {
+    const n = getNative();
+    const id = n.createCubeTexture(size, facesRgba, linear);
+    if (id === 0) throw new Error(`pocket-typegpu: failed to allocate ${size}x${size} RSX CubeMap`);
+    return {
+      id,
+      size,
+      width: size,
+      height: size,
+      isCube: true,
+      uploadFaces(nextFaces: Uint8Array) {
+        n.uploadCubeTexture(id, nextFaces);
+      },
+      syncFromU32Buffer() {
+        throw new Error('syncFromU32Buffer is not supported on CubeTexture');
+      },
+    };
+  }
+
+  createRenderTarget(
+    width: number,
+    height: number,
+    opts?: { withDepth?: boolean; linear?: boolean },
+  ): PocketTgpuRenderTarget {
+    const n = getNative();
+    const withDepth = opts?.withDepth ?? true;
+    const linear = opts?.linear ?? true;
+    const res = n.createRenderTarget(width, height, withDepth, linear);
+    if (!res) throw new Error(`pocket-typegpu: failed to allocate ${width}x${height} offscreen RTT`);
+    const tex: PocketTgpuTexture = {
+      id: res.texId,
+      width,
+      height,
+      syncFromU32Buffer() {
+        throw new Error('syncFromU32Buffer is not supported on RenderTarget texture');
+      },
+    };
+    return {
+      rtId: res.rtId,
+      width,
+      height,
+      withDepth,
+      texture: tex,
+    };
+  }
+
+  createRenderPipeline(
+    pipelineId: string,
+    defaultState?: PipelineStateOptions,
+  ): PocketTgpuRenderPipeline {
     const meta = TGPU_MANIFEST.pipelines.find((p) => p.id === pipelineId);
     if (!meta) throw new Error(`pocket-typegpu: compiled pipeline '${pipelineId}' not found in manifest`);
-    const vpo = this.readResource(meta.vpPakKey);
-    const fpo = this.readResource(meta.fpPakKey);
-    const nativeId = getNative().createPipeline(vpo, fpo);
-    if (nativeId === 0) throw new Error(`pocket-typegpu: RSX rejected shader '${pipelineId}'`);
-    const pipe = new PocketTgpuRenderPipeline(meta, nativeId);
-    this.pipelineCache.set(pipelineId, pipe);
+    if (!defaultState) {
+      const cached = this.pipelineCache.get(pipelineId);
+      if (cached) return cached;
+    }
+    let nativeId = this.nativePipeCache.get(pipelineId);
+    if (nativeId === undefined) {
+      const vpo = this.readResource(meta.vpPakKey);
+      const fpo = this.readResource(meta.fpPakKey);
+      nativeId = getNative().createPipeline(vpo, fpo);
+      if (nativeId === 0) throw new Error(`pocket-typegpu: RSX rejected shader '${pipelineId}'`);
+      this.nativePipeCache.set(pipelineId, nativeId);
+    }
+    const pipe = new PocketTgpuRenderPipeline(meta, nativeId, defaultState);
+    if (!defaultState) this.pipelineCache.set(pipelineId, pipe);
     return pipe;
   }
 
@@ -400,6 +783,56 @@ export class PocketTgpuRoot {
     getNative().beginFrame(clearRgba[0], clearRgba[1], clearRgba[2], clearRgba[3]);
   }
 
+  setState(state?: PipelineStateOptions): void {
+    getNative().setState(state);
+  }
+
+  bindTexture(unit: number, tex: PocketTgpuTexture, linear?: boolean): void {
+    getNative().bindTexture(unit, tex.id, linear);
+  }
+
+  clear(opts?: {
+    color?: [number, number, number, number];
+    clearColor?: boolean;
+    clearDepth?: boolean;
+    clearStencil?: boolean;
+    stencilValue?: number;
+  }): void {
+    const argb = opts?.color ? packArgbHex(opts.color) : 0xff000000;
+    getNative().clear(
+      argb,
+      opts?.clearColor ?? (opts?.color !== undefined),
+      opts?.clearDepth ?? false,
+      opts?.clearStencil ?? false,
+      opts?.stencilValue ?? 0,
+    );
+  }
+
+  beginRenderTarget(
+    rt: PocketTgpuRenderTarget,
+    opts?: {
+      clearColor?: [number, number, number, number];
+      clearDepth?: boolean;
+      clearStencil?: boolean;
+      stencilValue?: number;
+    },
+  ): void {
+    const hasColor = opts?.clearColor !== undefined;
+    const argb = hasColor ? packArgbHex(opts!.clearColor!) : 0xffffffff;
+    getNative().beginRenderTarget(
+      rt.rtId,
+      argb,
+      hasColor,
+      opts?.clearDepth ?? rt.withDepth,
+      opts?.clearStencil ?? false,
+      opts?.stencilValue ?? 0,
+    );
+  }
+
+  endRenderTarget(): void {
+    getNative().endRenderTarget();
+  }
+
   endFrame(): void {
     getNative().endFrame();
   }
@@ -419,4 +852,4 @@ export const tgpu = {
   },
 };
 
-export type { UniformValue };
+export type { UniformValue, Vec2f, Vec3f, Vec4f };

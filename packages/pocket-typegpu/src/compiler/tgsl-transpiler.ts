@@ -31,6 +31,10 @@ export interface TgslTranspileOptions {
   baseDir?: string;
   /** Custom import resolver hook (returns TS source string for an import specifier, or undefined) */
   resolveImport?: (specifier: string) => string | undefined;
+  /** Optional named vertexFn variable to select when a file defines multiple vertex stages */
+  vertexEntry?: string;
+  /** Optional named fragmentFn variable to select when a file defines multiple fragment stages */
+  fragmentEntry?: string;
 }
 
 interface StructFieldInfo {
@@ -301,11 +305,13 @@ class TgslTranspiler {
   private readonly visitedImports = new Set<string>();
   private readonly baseDir?: string;
   private readonly resolveImport?: (specifier: string) => string | undefined;
+  private readonly selectedVertexEntry?: string;
+  private readonly selectedFragmentEntry?: string;
 
   private readonly commonDecls: string[] = [];
   private readonly helperFns: string[] = [];
-  private vertexEntry?: { decls: string[]; code: string };
-  private fragmentEntry?: { decls: string[]; code: string };
+  private readonly vertexEntries = new Map<string, { decls: string[]; code: string }>();
+  private readonly fragmentEntries = new Map<string, { decls: string[]; code: string }>();
   private computeEntry?: { decls: string[]; code: string };
   private nextBinding = 0;
 
@@ -319,6 +325,8 @@ class TgslTranspiler {
     this.accessors = options?.accessors ?? {};
     this.baseDir = options?.baseDir;
     this.resolveImport = options?.resolveImport;
+    this.selectedVertexEntry = options?.vertexEntry;
+    this.selectedFragmentEntry = options?.fragmentEntry;
     if (options?.constants) {
       for (const [k, v] of Object.entries(options.constants)) {
         if (typeof v === 'number') {
@@ -493,6 +501,11 @@ class TgslTranspiler {
       callee = this.slots[callee]!;
     } else if (this.accessors[callee]) {
       callee = this.accessors[callee]!;
+    }
+
+    // `std.neg(a)` -> unary minus
+    if (args.length === 1 && callee === 'neg') {
+      return `(-${this.emitExpr(args[0]!)})`;
     }
 
     // `std.mul(a, b)` / `std.add(a, b)` / `std.sub(a, b)` / `std.div(a, b)` -> WGSL operators
@@ -705,6 +718,7 @@ class TgslTranspiler {
 
   private parseStageFn(
     stage: 'vertex' | 'fragment' | 'compute',
+    varName: string,
     specArg: ts.ObjectLiteralExpression,
     bodyFn: ts.ArrowFunction | ts.FunctionExpression,
   ) {
@@ -814,8 +828,8 @@ class TgslTranspiler {
     const retSig = retType === 'void' ? '' : ` -> ${retAttr}${retType}`;
     const code = `${stageAttr}\nfn main(${params.join(', ')})${retSig} {\n${bodyLines}\n}`;
 
-    if (stage === 'vertex') this.vertexEntry = { decls: stageDecls, code };
-    else if (stage === 'fragment') this.fragmentEntry = { decls: stageDecls, code };
+    if (stage === 'vertex') this.vertexEntries.set(varName, { decls: stageDecls, code });
+    else if (stage === 'fragment') this.fragmentEntries.set(varName, { decls: stageDecls, code });
     else this.computeEntry = { decls: stageDecls, code };
   }
 
@@ -971,10 +985,16 @@ class TgslTranspiler {
               continue;
             }
 
-            // tgpu.texture2d() / tgpu.sampler()
+            // tgpu.texture2d() / tgpu.textureCube() / tgpu.sampler()
             if (callee === 'tgpu.texture2d') {
               const b = this.nextBinding++;
               this.stageResources.set(name, `@group(0) @binding(${b}) var ${name}: texture_2d<f32>;`);
+              this.resourceStage.set(name, 'fragment');
+              continue;
+            }
+            if (callee === 'tgpu.textureCube') {
+              const b = this.nextBinding++;
+              this.stageResources.set(name, `@group(0) @binding(${b}) var ${name}: texture_cube<f32>;`);
               this.resourceStage.set(name, 'fragment');
               continue;
             }
@@ -1013,15 +1033,15 @@ class TgslTranspiler {
                   bodyFn && (ts.isArrowFunction(bodyFn) || ts.isFunctionExpression(bodyFn))
                 ) {
                   if (outerCallee === 'tgpu.vertexFn') {
-                    this.parseStageFn('vertex', spec, bodyFn);
+                    this.parseStageFn('vertex', name, spec, bodyFn);
                     continue;
                   }
                   if (outerCallee === 'tgpu.fragmentFn') {
-                    this.parseStageFn('fragment', spec, bodyFn);
+                    this.parseStageFn('fragment', name, spec, bodyFn);
                     continue;
                   }
                   if (outerCallee === 'tgpu.computeFn') {
-                    this.parseStageFn('compute', spec, bodyFn);
+                    this.parseStageFn('compute', name, spec, bodyFn);
                     continue;
                   }
                 }
@@ -1074,19 +1094,26 @@ class TgslTranspiler {
       ].join('\n\n') + '\n';
     };
 
-    const vertexWgsl = buildStage('vertex', this.vertexEntry);
-    const fragmentWgsl = buildStage('fragment', this.fragmentEntry);
+    const pickedVertex = this.selectedVertexEntry
+      ? this.vertexEntries.get(this.selectedVertexEntry)
+      : this.vertexEntries.values().next().value;
+    const pickedFragment = this.selectedFragmentEntry
+      ? this.fragmentEntries.get(this.selectedFragmentEntry)
+      : this.fragmentEntries.values().next().value;
+
+    const vertexWgsl = buildStage('vertex', pickedVertex);
+    const fragmentWgsl = buildStage('fragment', pickedFragment);
     const computeWgsl = buildStage('compute', this.computeEntry);
 
     const fullWgsl = [
       ...this.commonDecls,
       ...[...this.stageResources.values()],
-      ...(this.vertexEntry?.decls ?? []),
-      ...(this.fragmentEntry?.decls ?? []),
+      ...(pickedVertex?.decls ?? []),
+      ...(pickedFragment?.decls ?? []),
       ...(this.computeEntry?.decls ?? []),
       ...allHelpers,
-      this.vertexEntry?.code,
-      this.fragmentEntry?.code,
+      pickedVertex?.code,
+      pickedFragment?.code,
       this.computeEntry?.code,
     ]
       .filter(Boolean)

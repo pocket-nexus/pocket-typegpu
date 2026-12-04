@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T06:13:18.461Z",
+  "generatedAt": "2026-12-04T06:45:20.690Z",
   "target": "ps3-rsx-spu",
   "pipelines": [
     {
@@ -636,7 +636,8 @@
       "textures": [
         {
           "name": "stateTex",
-          "unit": 0
+          "unit": 0,
+          "dim": "2D"
         }
       ],
       "attributes": [
@@ -896,7 +897,8 @@
       "textures": [
         {
           "name": "trailTex",
-          "unit": 0
+          "unit": 0,
+          "dim": "2D"
         }
       ],
       "attributes": [
@@ -1359,6 +1361,680 @@
       ],
       "vpPakKey": "shaders/disco.vpo",
       "fpPakKey": "shaders/disco.fpo"
+    },
+    {
+      "id": "stencil",
+      "exampleId": "stencil",
+      "vpBytes": 384,
+      "fpBytes": 3472,
+      "vpInstr": 14,
+      "fpInstr": 130,
+      "vpRegs": 4,
+      "fpRegs": 13,
+      "vpUniformSlots": 3,
+      "fpUniformSlots": 1,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpUniforms",
+          "field": "rotMat",
+          "type": "mat2x2f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 4
+        },
+        {
+          "uniform": "vpUniforms",
+          "field": "scaleAspect",
+          "type": "vec2f",
+          "slot": 2,
+          "comp": 0,
+          "floats": 2
+        },
+        {
+          "uniform": "vpUniforms",
+          "field": "offset",
+          "type": "vec2f",
+          "slot": 2,
+          "comp": 2,
+          "floats": 2
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpUniforms",
+          "field": "time",
+          "type": "f32",
+          "slot": 0,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "fpUniforms",
+          "field": "aspect",
+          "type": "f32",
+          "slot": 0,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "fpUniforms",
+          "field": "passMode",
+          "type": "f32",
+          "slot": 0,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "fpUniforms",
+          "field": "invert",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec2f"
+        },
+        {
+          "name": "uv",
+          "location": 1,
+          "vreg": 1,
+          "type": "vec2f"
+        }
+      ],
+      "vpPakKey": "shaders/stencil.vpo",
+      "fpPakKey": "shaders/stencil.fpo"
+    },
+    {
+      "id": "two_boxes",
+      "exampleId": "two-boxes",
+      "vpBytes": 896,
+      "fpBytes": 4256,
+      "vpInstr": 29,
+      "fpInstr": 152,
+      "vpRegs": 8,
+      "fpRegs": 20,
+      "vpUniformSlots": 11,
+      "fpUniformSlots": 2,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpU",
+          "field": "mvp",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "model",
+          "type": "mat4x4f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "normalMat",
+          "type": "mat3x3f",
+          "slot": 8,
+          "comp": 0,
+          "floats": 9
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpU",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "isFloor",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "lightDir",
+          "type": "vec3f",
+          "slot": 1,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "time",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec3f"
+        },
+        {
+          "name": "normal",
+          "location": 1,
+          "vreg": 1,
+          "type": "vec3f"
+        },
+        {
+          "name": "uv",
+          "location": 2,
+          "vreg": 2,
+          "type": "vec2f"
+        },
+        {
+          "name": "color",
+          "location": 3,
+          "vreg": 3,
+          "type": "vec3f"
+        }
+      ],
+      "vpPakKey": "shaders/two_boxes.vpo",
+      "fpPakKey": "shaders/two_boxes.fpo"
+    },
+    {
+      "id": "cubemap_skybox",
+      "exampleId": "cubemap-reflection",
+      "vpBytes": 656,
+      "fpBytes": 384,
+      "vpInstr": 14,
+      "fpInstr": 11,
+      "vpRegs": 3,
+      "fpRegs": 4,
+      "vpUniformSlots": 11,
+      "fpUniformSlots": 3,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpU",
+          "field": "mvp",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "model",
+          "type": "mat4x4f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "normalMat",
+          "type": "mat3x3f",
+          "slot": 8,
+          "comp": 0,
+          "floats": 9
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpU",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "reflectivity",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "lightDir",
+          "type": "vec3f",
+          "slot": 1,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "tintMix",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "baseTint",
+          "type": "vec3f",
+          "slot": 2,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "shininess",
+          "type": "f32",
+          "slot": 2,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "envCube",
+          "unit": 0,
+          "dim": "CUBE"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec3f"
+        }
+      ],
+      "vpPakKey": "shaders/cubemap_skybox.vpo",
+      "fpPakKey": "shaders/cubemap_skybox.fpo"
+    },
+    {
+      "id": "cubemap_mesh",
+      "exampleId": "cubemap-reflection",
+      "vpBytes": 880,
+      "fpBytes": 2000,
+      "vpInstr": 28,
+      "fpInstr": 65,
+      "vpRegs": 7,
+      "fpRegs": 9,
+      "vpUniformSlots": 11,
+      "fpUniformSlots": 3,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpU",
+          "field": "mvp",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "model",
+          "type": "mat4x4f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "normalMat",
+          "type": "mat3x3f",
+          "slot": 8,
+          "comp": 0,
+          "floats": 9
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpU",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "reflectivity",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "lightDir",
+          "type": "vec3f",
+          "slot": 1,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "tintMix",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "baseTint",
+          "type": "vec3f",
+          "slot": 2,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "shininess",
+          "type": "f32",
+          "slot": 2,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "envCube",
+          "unit": 0,
+          "dim": "CUBE"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec3f"
+        },
+        {
+          "name": "normal",
+          "location": 1,
+          "vreg": 1,
+          "type": "vec3f"
+        },
+        {
+          "name": "uv",
+          "location": 2,
+          "vreg": 2,
+          "type": "vec2f"
+        }
+      ],
+      "vpPakKey": "shaders/cubemap_mesh.vpo",
+      "fpPakKey": "shaders/cubemap_mesh.fpo"
+    },
+    {
+      "id": "shadow_depth",
+      "exampleId": "simple-shadow",
+      "vpBytes": 624,
+      "fpBytes": 720,
+      "vpInstr": 12,
+      "fpInstr": 18,
+      "vpRegs": 4,
+      "fpRegs": 7,
+      "vpUniformSlots": 11,
+      "fpUniformSlots": 7,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpU",
+          "field": "mvp",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "model",
+          "type": "mat4x4f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "normalMat",
+          "type": "mat3x3f",
+          "slot": 8,
+          "comp": 0,
+          "floats": 9
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpU",
+          "field": "lightViewProj",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "fpU",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "isFloor",
+          "type": "f32",
+          "slot": 4,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "lightDir",
+          "type": "vec3f",
+          "slot": 5,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "visMode",
+          "type": "f32",
+          "slot": 5,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "albedo",
+          "type": "vec3f",
+          "slot": 6,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "texelSize",
+          "type": "f32",
+          "slot": 6,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "shadowMap",
+          "unit": 0,
+          "dim": "2D"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec3f"
+        },
+        {
+          "name": "normal",
+          "location": 1,
+          "vreg": 1,
+          "type": "vec3f"
+        },
+        {
+          "name": "uv",
+          "location": 2,
+          "vreg": 2,
+          "type": "vec2f"
+        }
+      ],
+      "vpPakKey": "shaders/shadow_depth.vpo",
+      "fpPakKey": "shaders/shadow_depth.fpo"
+    },
+    {
+      "id": "shadow_main",
+      "exampleId": "simple-shadow",
+      "vpBytes": 880,
+      "fpBytes": 5552,
+      "vpInstr": 28,
+      "fpInstr": 210,
+      "vpRegs": 7,
+      "fpRegs": 19,
+      "vpUniformSlots": 11,
+      "fpUniformSlots": 7,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpU",
+          "field": "mvp",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "model",
+          "type": "mat4x4f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "normalMat",
+          "type": "mat3x3f",
+          "slot": 8,
+          "comp": 0,
+          "floats": 9
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpU",
+          "field": "lightViewProj",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "fpU",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "isFloor",
+          "type": "f32",
+          "slot": 4,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "lightDir",
+          "type": "vec3f",
+          "slot": 5,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "visMode",
+          "type": "f32",
+          "slot": 5,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "albedo",
+          "type": "vec3f",
+          "slot": 6,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "texelSize",
+          "type": "f32",
+          "slot": 6,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "shadowMap",
+          "unit": 0,
+          "dim": "2D"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec3f"
+        },
+        {
+          "name": "normal",
+          "location": 1,
+          "vreg": 1,
+          "type": "vec3f"
+        },
+        {
+          "name": "uv",
+          "location": 2,
+          "vreg": 2,
+          "type": "vec2f"
+        }
+      ],
+      "vpPakKey": "shaders/shadow_main.vpo",
+      "fpPakKey": "shaders/shadow_main.fpo"
     }
   ],
   "computes": [

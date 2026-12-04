@@ -37,6 +37,7 @@ export interface UniformFieldBinding {
 export interface TextureBinding {
   name: string;
   unit: number;
+  dim: '2D' | 'CUBE';
 }
 
 export interface VertexAttribBinding {
@@ -85,6 +86,7 @@ type RegVal =
   | { kind: 'kconst'; token: string; swizzle: string; type: WgslType }
   | { kind: 'in'; expr: string; type: WgslType }
   | { kind: 'mat'; cols: number[]; colsCount: 2 | 3 | 4; rowsCount: 2 | 3 | 4 }
+  | { kind: 'umat'; startSlot: number; colsCount: 2 | 3 | 4; rowsCount: 2 | 3 | 4 }
   | { kind: 'struct'; structName: string; fields: Map<string, RegVal> }
   | { kind: 'array'; elemType: WgslType; elements: RegVal[] };
 
@@ -363,7 +365,9 @@ class Nv40Emitter {
       if (v.addressSpace === 'uniform') {
         allocFloats(v.name, '', v.type);
       } else if (v.type.kind === 'texture_2d') {
-        this.textures.push({ name: v.name, unit: texUnit++ });
+        this.textures.push({ name: v.name, unit: texUnit++, dim: '2D' });
+      } else if (v.type.kind === 'texture_cube') {
+        this.textures.push({ name: v.name, unit: texUnit++, dim: 'CUBE' });
       }
     }
     if (this.curUniformComp > 0) {
@@ -490,13 +494,7 @@ class Nv40Emitter {
     const binding = this.uniformLookup.get(key);
     if (!binding) throw new Error(`Uniform binding not found for '${key}'`);
     if (type.kind === 'mat') {
-      const cols: number[] = [];
-      for (let c = 0; c < type.cols; c++) {
-        const r = this.allocReg();
-        this.emit(`MOV R${r}, c[${binding.slot + c}];`);
-        cols.push(r);
-      }
-      return { kind: 'mat', cols, colsCount: type.cols, rowsCount: type.rows };
+      return { kind: 'umat', startSlot: binding.slot, colsCount: type.cols, rowsCount: type.rows };
     }
     const n = vecSize(type) || 1;
     const sw = SWIZZLE_CHARS.slice(binding.comp, binding.comp + n).join('');
@@ -528,7 +526,7 @@ class Nv40Emitter {
         const gv = this.globalVars.get(e.name);
         if (gv && gv.addressSpace === 'uniform') {
           const uv = this.buildUniformVal(gv.name, '', gv.type);
-          return { val: uv, temp: uv.kind === 'mat' };
+          return { val: uv, temp: false };
         }
         throw new Error(`Undefined identifier '${e.name}' in WGSL`);
       }
@@ -634,6 +632,21 @@ class Nv40Emitter {
           if (obj.temp) this.releaseVal(obj.val);
           return { val: { kind: 'reg', reg: colReg, type: { kind: 'vec', size: rowsCount, scalar: 'f32' } }, temp: true };
         }
+        if (obj.val.kind === 'umat') {
+          const cIdx = this.evalConstExpr(e.index);
+          if (cIdx === null || cIdx < 0 || cIdx >= obj.val.colsCount) {
+            throw new Error(`Matrix index must be compile-time constant`);
+          }
+          return {
+            val: {
+              kind: 'const',
+              slot: obj.val.startSlot + cIdx,
+              swizzle: 'xyzw',
+              type: { kind: 'vec', size: obj.val.rowsCount, scalar: 'f32' },
+            },
+            temp: false,
+          };
+        }
         throw new Error(`Unsupported indexing on ${obj.val.kind}`);
       }
       case 'binary':
@@ -656,7 +669,7 @@ class Nv40Emitter {
   }
 
   private cloneVal(v: RegVal): RegVal {
-    if (v.kind === 'kconst' || v.kind === 'const') {
+    if (v.kind === 'kconst' || v.kind === 'const' || v.kind === 'umat') {
       return v;
     }
     if (v.kind === 'reg' || v.kind === 'in') {
@@ -686,7 +699,10 @@ class Nv40Emitter {
     const R = this.compileExpr(rightExpr);
 
     // Matrix * Vector or Vector * Matrix or Matrix * Matrix
-    if (op === '*' && (L.val.kind === 'mat' || R.val.kind === 'mat')) {
+    if (
+      op === '*' &&
+      (L.val.kind === 'mat' || L.val.kind === 'umat' || R.val.kind === 'mat' || R.val.kind === 'umat')
+    ) {
       const out = this.compileMatMul(L.val, R.val);
       if (L.temp) this.releaseVal(L.val);
       if (R.temp) this.releaseVal(R.val);
@@ -810,33 +826,41 @@ class Nv40Emitter {
     return { val: { kind: 'reg', reg: dst, type: outType }, temp: true };
   }
 
+  private matColSrc(m: Extract<RegVal, { kind: 'mat' | 'umat' }>, col: number): string {
+    return m.kind === 'umat' ? `c[${m.startSlot + col}]` : `R${m.cols[col]!}`;
+  }
+
   private compileMatMul(L: RegVal, R: RegVal): RegVal {
-    if (L.kind === 'mat' && (R.kind === 'reg' || R.kind === 'const' || R.kind === 'kconst' || R.kind === 'in')) {
+    const isMatLike = (v: RegVal): v is Extract<RegVal, { kind: 'mat' | 'umat' }> =>
+      v.kind === 'mat' || v.kind === 'umat';
+
+    if (isMatLike(L) && (R.kind === 'reg' || R.kind === 'const' || R.kind === 'kconst' || R.kind === 'in')) {
       // M * v = col0*v.x + col1*v.y + ...
       const vm = this.materializeToReg(R);
       const dst = this.allocReg();
       const mask = writeMask(L.rowsCount);
-      this.emit(`MUL R${dst}.${mask}, R${L.cols[0]!}, R${vm.reg}.xxxx;`);
+      this.emit(`MUL R${dst}.${mask}, ${this.matColSrc(L, 0)}, R${vm.reg}.xxxx;`);
       for (let c = 1; c < L.colsCount; c++) {
         const ch = SWIZZLE_CHARS[c]!;
-        this.emit(`MAD R${dst}.${mask}, R${L.cols[c]!}, R${vm.reg}.${ch}${ch}${ch}${ch}, R${dst};`);
+        this.emit(`MAD R${dst}.${mask}, ${this.matColSrc(L, c)}, R${vm.reg}.${ch}${ch}${ch}${ch}, R${dst};`);
       }
       if (vm.owned) this.releaseReg(vm.reg);
       return { kind: 'reg', reg: dst, type: { kind: 'vec', size: L.rowsCount, scalar: 'f32' } };
     }
-    if ((L.kind === 'reg' || L.kind === 'const' || L.kind === 'kconst' || L.kind === 'in') && R.kind === 'mat') {
+    if ((L.kind === 'reg' || L.kind === 'const' || L.kind === 'kconst' || L.kind === 'in') && isMatLike(R)) {
       // v * M: component c = dot(v, col_c)
       const vm = this.materializeToReg(L);
       const dst = this.allocReg();
       for (let c = 0; c < R.colsCount; c++) {
         const ch = SWIZZLE_CHARS[c]!;
+        const colSrc = this.matColSrc(R, c);
         if (R.rowsCount === 4) {
-          this.emit(`DP4 R${dst}.${ch}, R${vm.reg}, R${R.cols[c]!};`);
+          this.emit(`DP4 R${dst}.${ch}, R${vm.reg}, ${colSrc};`);
         } else if (R.rowsCount === 3) {
-          this.emit(`DP3 R${dst}.${ch}, R${vm.reg}, R${R.cols[c]!};`);
+          this.emit(`DP3 R${dst}.${ch}, R${vm.reg}, ${colSrc};`);
         } else {
           const t = this.allocReg();
-          this.emit(`MUL R${t}.xy, R${vm.reg}, R${R.cols[c]!};`);
+          this.emit(`MUL R${t}.xy, R${vm.reg}, ${colSrc};`);
           this.emit(`ADD R${dst}.${ch}, R${t}.x, R${t}.y;`);
           this.releaseReg(t);
         }
@@ -844,14 +868,14 @@ class Nv40Emitter {
       if (vm.owned) this.releaseReg(vm.reg);
       return { kind: 'reg', reg: dst, type: { kind: 'vec', size: R.colsCount, scalar: 'f32' } };
     }
-    if (L.kind === 'mat' && R.kind === 'mat') {
+    if (isMatLike(L) && isMatLike(R)) {
       const cols: number[] = [];
       for (let c = 0; c < R.colsCount; c++) {
-        const colRes = this.compileMatMul(L, {
-          kind: 'reg',
-          reg: R.cols[c]!,
-          type: { kind: 'vec', size: R.rowsCount, scalar: 'f32' },
-        });
+        const colVal: RegVal =
+          R.kind === 'umat'
+            ? { kind: 'const', slot: R.startSlot + c, swizzle: 'xyzw', type: { kind: 'vec', size: R.rowsCount, scalar: 'f32' } }
+            : { kind: 'reg', reg: R.cols[c]!, type: { kind: 'vec', size: R.rowsCount, scalar: 'f32' } };
+        const colRes = this.compileMatMul(L, colVal);
         if (colRes.kind !== 'reg') throw new Error('Expected reg col');
         cols.push(colRes.reg);
       }
@@ -1243,7 +1267,7 @@ class Nv40Emitter {
   }
 
   private compileBuiltin(name: string, argExprs: Expr[]): { val: RegVal; temp: boolean } {
-    // textureSample(tex, samp, uv)
+    // textureSample(tex, samp, uvOrDir)
     if (name === 'textureSample') {
       if (argExprs[0]?.kind !== 'ident') throw new Error('textureSample arg 0 must be texture ident');
       const texName = argExprs[0].name;
@@ -1252,13 +1276,13 @@ class Nv40Emitter {
       const uvRes = this.compileExpr(argExprs[2]!);
       const uvm = this.materializeToReg(uvRes.val);
       const dst = this.allocReg();
-      this.emit(`TEX R${dst}, R${uvm.reg}, texture[${tb.unit}], 2D;`);
+      this.emit(`TEX R${dst}, R${uvm.reg}, texture[${tb.unit}], ${tb.dim};`);
       if (uvm.owned) this.releaseReg(uvm.reg);
       if (uvRes.temp) this.releaseVal(uvRes.val);
       return { val: { kind: 'reg', reg: dst, type: { kind: 'vec', size: 4, scalar: 'f32' } }, temp: true };
     }
 
-    // textureSampleLevel(tex, samp, uv, lod) -> NV40 FP2.0 TXL (coord.xy = uv, coord.z = 0, coord.w = lod)
+    // textureSampleLevel(tex, samp, uvOrDir, lod) -> NV40 FP2.0 TXL
     if (name === 'textureSampleLevel') {
       if (argExprs[0]?.kind !== 'ident') throw new Error('textureSampleLevel arg 0 must be texture ident');
       const texName = argExprs[0].name;
@@ -1270,10 +1294,14 @@ class Nv40Emitter {
       const lodm = this.materializeToReg(lodRes.val);
       const coord = this.allocReg();
       const dst = this.allocReg();
-      this.emit(`MOV R${coord}.xy, R${uvm.reg};`);
-      this.emit(`MOV R${coord}.z, ${this.scalarConstSrc(0.0)};`);
+      if (tb.dim === 'CUBE') {
+        this.emit(`MOV R${coord}.xyz, R${uvm.reg};`);
+      } else {
+        this.emit(`MOV R${coord}.xy, R${uvm.reg};`);
+        this.emit(`MOV R${coord}.z, ${this.scalarConstSrc(0.0)};`);
+      }
       this.emit(`MOV R${coord}.w, R${lodm.reg}.x;`);
-      this.emit(`TXL R${dst}, R${coord}, texture[${tb.unit}], 2D;`);
+      this.emit(`TXL R${dst}, R${coord}, texture[${tb.unit}], ${tb.dim};`);
       this.releaseReg(coord);
       if (lodm.owned) this.releaseReg(lodm.reg);
       if (lodRes.temp) this.releaseVal(lodRes.val);
@@ -2157,9 +2185,9 @@ class Nv40Emitter {
       }
       return;
     }
-    if (dst.kind === 'mat' && src.kind === 'mat') {
+    if (dst.kind === 'mat' && (src.kind === 'mat' || src.kind === 'umat')) {
       for (let c = 0; c < dst.colsCount; c++) {
-        this.emit(`MOV R${dst.cols[c]!}, R${src.cols[c]!};`);
+        this.emit(`MOV R${dst.cols[c]!}, ${this.matColSrc(src, c)};`);
       }
       return;
     }
@@ -2286,6 +2314,12 @@ class Nv40Emitter {
       this.compileStmtList(entry.body, true);
     }
 
+    // RSX FP2.0 requires at least one o[COLR] write (even for colorWrite: false / stencil-only passes)
+    if (this.stage === 'fragment' && !this.lines.some((l) => l.includes('o[COLR]'))) {
+      const z = this.scalarConstRef(0.0);
+      this.emit(`MOV o[COLR], ${z.token}.${broadcastSwizzle(z.comp)};`);
+    }
+
     // Resolve symbolic constant pool indices __K{i}__ -> c[uniformSlots + i]
     const constBase = this.nextUniformSlot;
     let resolvedBody = this.lines.map((line) =>
@@ -2307,7 +2341,8 @@ class Nv40Emitter {
     }
     // Texture sampler declarations
     for (const tb of this.textures) {
-      header.push(`#var sampler2D uTex${tb.unit} : : texunit ${tb.unit} : -1 : 1`);
+      const sampType = tb.dim === 'CUBE' ? 'samplerCUBE' : 'sampler2D';
+      header.push(`#var ${sampType} uTex${tb.unit} : : texunit ${tb.unit} : -1 : 1`);
     }
     // Constant pool (#const for FP2.0; for VP2.0, cgcomp also supports #const or we emit #const)
     for (let i = 0; i < this.constVecs.length; i++) {

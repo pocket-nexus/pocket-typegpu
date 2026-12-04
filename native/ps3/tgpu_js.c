@@ -23,6 +23,190 @@ static const uint8_t *get_typed_bytes(JSContext *ctx, JSValueConst val,
   return buf + byte_off;
 }
 
+static uint8_t parse_cmp_str(const char *s, uint8_t def) {
+  if (!s) return def;
+  if (strcmp(s, "less") == 0) return TGPU_CMP_LESS;
+  if (strcmp(s, "lequal") == 0 || strcmp(s, "less-equal") == 0) return TGPU_CMP_LEQUAL;
+  if (strcmp(s, "greater") == 0) return TGPU_CMP_GREATER;
+  if (strcmp(s, "gequal") == 0 || strcmp(s, "greater-equal") == 0) return TGPU_CMP_GEQUAL;
+  if (strcmp(s, "equal") == 0) return TGPU_CMP_EQUAL;
+  if (strcmp(s, "not-equal") == 0 || strcmp(s, "notequal") == 0) return TGPU_CMP_NOTEQUAL;
+  if (strcmp(s, "always") == 0) return TGPU_CMP_ALWAYS;
+  if (strcmp(s, "never") == 0) return TGPU_CMP_NEVER;
+  return def;
+}
+
+static uint8_t parse_stencil_op_str(const char *s, uint8_t def) {
+  if (!s) return def;
+  if (strcmp(s, "keep") == 0) return TGPU_STENCIL_KEEP;
+  if (strcmp(s, "zero") == 0) return TGPU_STENCIL_ZERO;
+  if (strcmp(s, "replace") == 0) return TGPU_STENCIL_REPLACE;
+  if (strcmp(s, "incr") == 0 || strcmp(s, "increment-clamp") == 0) return TGPU_STENCIL_INCR;
+  if (strcmp(s, "decr") == 0 || strcmp(s, "decrement-clamp") == 0) return TGPU_STENCIL_DECR;
+  if (strcmp(s, "invert") == 0) return TGPU_STENCIL_INVERT;
+  return def;
+}
+
+static uint8_t parse_blend_str(const char *s, uint8_t def) {
+  if (!s) return def;
+  if (strcmp(s, "none") == 0) return TGPU_BLEND_NONE;
+  if (strcmp(s, "alpha") == 0) return TGPU_BLEND_ALPHA;
+  if (strcmp(s, "additive") == 0) return TGPU_BLEND_ADDITIVE;
+  return def;
+}
+
+static uint8_t parse_cull_str(const char *s, uint8_t def) {
+  if (!s) return def;
+  if (strcmp(s, "none") == 0) return TGPU_CULL_NONE;
+  if (strcmp(s, "back") == 0) return TGPU_CULL_BACK;
+  if (strcmp(s, "front") == 0) return TGPU_CULL_FRONT;
+  return def;
+}
+
+static uint8_t parse_front_face_str(const char *s, uint8_t def) {
+  if (!s) return def;
+  if (strcmp(s, "ccw") == 0) return TGPU_FRONT_CCW;
+  if (strcmp(s, "cw") == 0) return TGPU_FRONT_CW;
+  return def;
+}
+
+static uint8_t parse_topo_str(const char *s, uint8_t def) {
+  if (!s) return def;
+  if (strcmp(s, "triangle-list") == 0) return TGPU_TOPO_TRIANGLES;
+  if (strcmp(s, "line-list") == 0) return TGPU_TOPO_LINES;
+  if (strcmp(s, "point-list") == 0) return TGPU_TOPO_POINTS;
+  return def;
+}
+
+static void parse_pipeline_state(JSContext *ctx, JSValueConst obj, TgpuPipelineState *st) {
+  tgpu_rsx_default_state(st);
+  if (!JS_IsObject(obj)) return;
+
+  JSValue v;
+
+  v = JS_GetPropertyStr(ctx, obj, "depthTest");
+  if (!JS_IsUndefined(v)) st->depth_test = JS_ToBool(ctx, v) != 0;
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "depthWrite");
+  if (!JS_IsUndefined(v)) st->depth_write = JS_ToBool(ctx, v) != 0;
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "depthCompare");
+  if (JS_IsString(v)) {
+    const char *s = JS_ToCString(ctx, v);
+    st->depth_compare = parse_cmp_str(s, st->depth_compare);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "colorWrite");
+  if (JS_IsBool(v)) {
+    st->color_write_mask = JS_ToBool(ctx, v) ? 0x0Fu : 0x00u;
+  } else if (JS_IsNumber(v)) {
+    uint32_t m = 0x0Fu;
+    JS_ToUint32(ctx, &m, v);
+    st->color_write_mask = (uint8_t)(m & 0x0Fu);
+  }
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "blend");
+  if (JS_IsString(v)) {
+    const char *s = JS_ToCString(ctx, v);
+    st->blend_mode = parse_blend_str(s, st->blend_mode);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "cullMode");
+  if (JS_IsString(v)) {
+    const char *s = JS_ToCString(ctx, v);
+    st->cull_mode = parse_cull_str(s, st->cull_mode);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "frontFace");
+  if (JS_IsString(v)) {
+    const char *s = JS_ToCString(ctx, v);
+    st->front_face = parse_front_face_str(s, st->front_face);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, v);
+
+  v = JS_GetPropertyStr(ctx, obj, "topology");
+  if (JS_IsString(v)) {
+    const char *s = JS_ToCString(ctx, v);
+    st->topology = parse_topo_str(s, st->topology);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, v);
+
+  JSValue stObj = JS_GetPropertyStr(ctx, obj, "stencil");
+  if (JS_IsObject(stObj)) {
+    v = JS_GetPropertyStr(ctx, stObj, "enable");
+    if (!JS_IsUndefined(v)) st->stencil_enable = JS_ToBool(ctx, v) != 0;
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "func");
+    if (JS_IsString(v)) {
+      const char *s = JS_ToCString(ctx, v);
+      st->stencil_func = parse_cmp_str(s, st->stencil_func);
+      JS_FreeCString(ctx, s);
+    }
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "ref");
+    if (JS_IsNumber(v)) {
+      uint32_t u = 0;
+      JS_ToUint32(ctx, &u, v);
+      st->stencil_ref = (uint8_t)(u & 0xFFu);
+    }
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "readMask");
+    if (JS_IsNumber(v)) {
+      uint32_t u = 0xFFu;
+      JS_ToUint32(ctx, &u, v);
+      st->stencil_read_mask = (uint8_t)(u & 0xFFu);
+    }
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "writeMask");
+    if (JS_IsNumber(v)) {
+      uint32_t u = 0xFFu;
+      JS_ToUint32(ctx, &u, v);
+      st->stencil_write_mask = (uint8_t)(u & 0xFFu);
+    }
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "failOp");
+    if (JS_IsString(v)) {
+      const char *s = JS_ToCString(ctx, v);
+      st->stencil_fail_op = parse_stencil_op_str(s, st->stencil_fail_op);
+      JS_FreeCString(ctx, s);
+    }
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "zFailOp");
+    if (JS_IsString(v)) {
+      const char *s = JS_ToCString(ctx, v);
+      st->stencil_zfail_op = parse_stencil_op_str(s, st->stencil_zfail_op);
+      JS_FreeCString(ctx, s);
+    }
+    JS_FreeValue(ctx, v);
+
+    v = JS_GetPropertyStr(ctx, stObj, "passOp");
+    if (JS_IsString(v)) {
+      const char *s = JS_ToCString(ctx, v);
+      st->stencil_pass_op = parse_stencil_op_str(s, st->stencil_pass_op);
+      JS_FreeCString(ctx, s);
+    }
+    JS_FreeValue(ctx, v);
+  }
+  JS_FreeValue(ctx, stObj);
+}
+
 /* __tgpu.createPipeline(vpoBytes: Uint8Array, fpoBytes: Uint8Array) -> number */
 static JSValue js_create_pipeline(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -56,6 +240,45 @@ static JSValue js_write_buffer(JSContext *ctx, JSValueConst this_val, int argc, 
   return JS_NewBool(ctx, tgpu_rsx_write_buffer(g_rsx, id, off, src, (uint32_t)len));
 }
 
+/* __tgpu.createVertexBuffer(typedArray) -> number */
+static JSValue js_create_vertex_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 1) return JS_NewUint32(ctx, 0);
+  if (JS_IsNumber(argv[0])) {
+    uint32_t sz = 0;
+    if (JS_ToUint32(ctx, &sz, argv[0]) != 0 || sz == 0) return JS_NewUint32(ctx, 0);
+    return JS_NewUint32(ctx, tgpu_rsx_create_vertex_buffer(g_rsx, NULL, sz));
+  }
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[0], &len, NULL);
+  if (!src || len == 0) return JS_NewUint32(ctx, 0);
+  return JS_NewUint32(ctx, tgpu_rsx_create_vertex_buffer(g_rsx, src, (uint32_t)len));
+}
+
+/* __tgpu.updateVertexBuffer(vbufId, offset, typedArray) -> boolean */
+static JSValue js_update_vertex_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 3) return JS_FALSE;
+  uint32_t id = 0, off = 0;
+  if (JS_ToUint32(ctx, &id, argv[0]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &off, argv[1]) != 0) return JS_FALSE;
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[2], &len, NULL);
+  if (!src || len == 0) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_update_vertex_buffer(g_rsx, id, off, src, (uint32_t)len));
+}
+
+/* __tgpu.createIndexBuffer(typedArray, is32Bit?: boolean) -> number */
+static JSValue js_create_index_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 1) return JS_NewUint32(ctx, 0);
+  size_t len = 0, bpe = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[0], &len, &bpe);
+  if (!src || len == 0) return JS_NewUint32(ctx, 0);
+  bool is32 = argc >= 2 ? (JS_ToBool(ctx, argv[1]) != 0) : (bpe == 4u);
+  return JS_NewUint32(ctx, tgpu_rsx_create_index_buffer(g_rsx, src, (uint32_t)len, is32));
+}
+
 /* __tgpu.createTexture(w: number, h: number, linear: boolean, repeat: boolean) -> number */
 static JSValue js_create_texture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -65,6 +288,124 @@ static JSValue js_create_texture(JSContext *ctx, JSValueConst this_val, int argc
   bool linear = argc >= 3 ? JS_ToBool(ctx, argv[2]) != 0 : false;
   bool repeat = argc >= 4 ? JS_ToBool(ctx, argv[3]) != 0 : false;
   return JS_NewUint32(ctx, tgpu_rsx_create_texture(g_rsx, w, h, linear, repeat));
+}
+
+/* __tgpu.uploadTexture(texId: number, rgbaBytes: Uint8Array) -> boolean */
+static JSValue js_upload_texture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_FALSE;
+  uint32_t tid = 0;
+  if (JS_ToUint32(ctx, &tid, argv[0]) != 0) return JS_FALSE;
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[1], &len, NULL);
+  if (!src || len == 0) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_upload_texture_rgba(g_rsx, tid, src, (uint32_t)len));
+}
+
+/* __tgpu.createCubeTexture(size: number, facesRgba: Uint8Array, linear?: boolean) -> number */
+static JSValue js_create_cube_texture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_NewUint32(ctx, 0);
+  uint32_t sz = 0;
+  if (JS_ToUint32(ctx, &sz, argv[0]) != 0 || sz == 0) return JS_NewUint32(ctx, 0);
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[1], &len, NULL);
+  bool linear = argc >= 3 ? (JS_ToBool(ctx, argv[2]) != 0) : true;
+  return JS_NewUint32(ctx, tgpu_rsx_create_cube_texture(g_rsx, sz, src, (uint32_t)len, linear));
+}
+
+/* __tgpu.uploadCubeTexture(texId: number, facesRgba: Uint8Array) -> boolean */
+static JSValue js_upload_cube_texture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_FALSE;
+  uint32_t tid = 0;
+  if (JS_ToUint32(ctx, &tid, argv[0]) != 0) return JS_FALSE;
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[1], &len, NULL);
+  if (!src || len == 0) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_upload_cube_texture(g_rsx, tid, src, (uint32_t)len));
+}
+
+/* __tgpu.createRenderTarget(w, h, withDepth?, linear?) -> { rtId, texId } | null */
+static JSValue js_create_render_target(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_NULL;
+  uint32_t w = 0, h = 0;
+  if (JS_ToUint32(ctx, &w, argv[0]) != 0 || JS_ToUint32(ctx, &h, argv[1]) != 0) return JS_NULL;
+  bool with_depth = argc >= 3 ? (JS_ToBool(ctx, argv[2]) != 0) : true;
+  bool linear = argc >= 4 ? (JS_ToBool(ctx, argv[3]) != 0) : true;
+  uint32_t tex_id = 0;
+  uint32_t rt_id = tgpu_rsx_create_render_target(g_rsx, w, h, with_depth, linear, &tex_id);
+  if (rt_id == 0) return JS_NULL;
+  JSValue obj = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, obj, "rtId", JS_NewUint32(ctx, rt_id));
+  JS_SetPropertyStr(ctx, obj, "texId", JS_NewUint32(ctx, tex_id));
+  return obj;
+}
+
+/* __tgpu.beginRenderTarget(rtId, clearArgb, clearColor, clearDepth, clearStencil, stencilVal?) */
+static JSValue js_begin_render_target(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 1) return JS_UNDEFINED;
+  uint32_t rt_id = 0, argb = 0xFF000000u, sval = 0;
+  JS_ToUint32(ctx, &rt_id, argv[0]);
+  if (argc >= 2) JS_ToUint32(ctx, &argb, argv[1]);
+  bool cc = argc >= 3 ? (JS_ToBool(ctx, argv[2]) != 0) : true;
+  bool cd = argc >= 4 ? (JS_ToBool(ctx, argv[3]) != 0) : true;
+  bool cs = argc >= 5 ? (JS_ToBool(ctx, argv[4]) != 0) : true;
+  if (argc >= 6) JS_ToUint32(ctx, &sval, argv[5]);
+  tgpu_rsx_begin_render_target(g_rsx, rt_id, argb, cc, cd, cs, (uint8_t)(sval & 0xFFu));
+  return JS_UNDEFINED;
+}
+
+/* __tgpu.endRenderTarget() */
+static JSValue js_end_render_target(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)ctx; (void)this_val; (void)argc; (void)argv;
+  if (g_rsx) tgpu_rsx_end_render_target(g_rsx);
+  return JS_UNDEFINED;
+}
+
+/* __tgpu.clear(argb, clearColor, clearDepth, clearStencil, stencilVal?) */
+static JSValue js_clear(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx) return JS_UNDEFINED;
+  uint32_t argb = 0xFF000000u, sval = 0;
+  if (argc >= 1) JS_ToUint32(ctx, &argb, argv[0]);
+  bool cc = argc >= 2 ? (JS_ToBool(ctx, argv[1]) != 0) : true;
+  bool cd = argc >= 3 ? (JS_ToBool(ctx, argv[2]) != 0) : true;
+  bool cs = argc >= 4 ? (JS_ToBool(ctx, argv[3]) != 0) : true;
+  if (argc >= 5) JS_ToUint32(ctx, &sval, argv[4]);
+  tgpu_rsx_clear(g_rsx, argb, cc, cd, cs, (uint8_t)(sval & 0xFFu));
+  return JS_UNDEFINED;
+}
+
+/* __tgpu.bindTexture(unit: 0..3, texId: number, linear?: boolean) */
+static JSValue js_bind_texture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_UNDEFINED;
+  uint32_t unit = 0, tid = 0;
+  if (JS_ToUint32(ctx, &unit, argv[0]) != 0) return JS_UNDEFINED;
+  if (JS_ToUint32(ctx, &tid, argv[1]) != 0) return JS_UNDEFINED;
+  int8_t lin = -1;
+  if (argc >= 3 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) {
+    lin = JS_ToBool(ctx, argv[2]) ? 1 : 0;
+  }
+  tgpu_rsx_bind_texture(g_rsx, unit, tid, lin);
+  return JS_UNDEFINED;
+}
+
+/* __tgpu.setState(stateObj) */
+static JSValue js_set_state(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx) return JS_UNDEFINED;
+  TgpuPipelineState st;
+  if (argc >= 1 && JS_IsObject(argv[0])) {
+    parse_pipeline_state(ctx, argv[0], &st);
+  } else {
+    tgpu_rsx_default_state(&st);
+  }
+  tgpu_rsx_set_state(g_rsx, &st);
+  return JS_UNDEFINED;
 }
 
 /* __tgpu.syncGridToTexture(texId, bufId, w, h) -> boolean */
@@ -154,6 +495,95 @@ static JSValue js_draw(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
   return JS_UNDEFINED;
 }
 
+/* __tgpu.draw3D(pipeId, vbufId, stride, attribsArr, ibufId, count, first,
+ *               texIdsArr, vpF32, vpSlots, fpF32, fpSlots, stateObj?) */
+static JSValue js_draw_3d(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 12) return JS_UNDEFINED;
+  uint32_t pipe_id = 0, vbuf_id = 0, stride = 0, ibuf_id = 0, count = 0, first = 0;
+  uint32_t vp_slots = 0, fp_slots = 0;
+  if (JS_ToUint32(ctx, &pipe_id, argv[0]) != 0) return JS_UNDEFINED;
+  JS_ToUint32(ctx, &vbuf_id, argv[1]);
+  JS_ToUint32(ctx, &stride, argv[2]);
+
+  TgpuVertexAttrib attribs[TGPU_MAX_VERTEX_ATTRIBS];
+  uint32_t attrib_count = 0;
+  if (JS_IsArray(ctx, argv[3])) {
+    JSValue lenVal = JS_GetPropertyStr(ctx, argv[3], "length");
+    uint32_t len = 0;
+    JS_ToUint32(ctx, &len, lenVal);
+    JS_FreeValue(ctx, lenVal);
+    if (len > TGPU_MAX_VERTEX_ATTRIBS) len = TGPU_MAX_VERTEX_ATTRIBS;
+    for (uint32_t i = 0; i < len; i++) {
+      JSValue el = JS_GetPropertyUint32(ctx, argv[3], i);
+      if (JS_IsObject(el)) {
+        uint32_t vreg = 0, comps = 3, type = 0, off = 0;
+        JSValue p;
+        p = JS_GetPropertyStr(ctx, el, "vreg"); JS_ToUint32(ctx, &vreg, p); JS_FreeValue(ctx, p);
+        p = JS_GetPropertyStr(ctx, el, "comps"); JS_ToUint32(ctx, &comps, p); JS_FreeValue(ctx, p);
+        p = JS_GetPropertyStr(ctx, el, "offset"); JS_ToUint32(ctx, &off, p); JS_FreeValue(ctx, p);
+        p = JS_GetPropertyStr(ctx, el, "type");
+        if (JS_IsString(p)) {
+          const char *ts = JS_ToCString(ctx, p);
+          type = (ts && strcmp(ts, "u8") == 0) ? 1u : 0u;
+          JS_FreeCString(ctx, ts);
+        } else if (JS_IsNumber(p)) {
+          JS_ToUint32(ctx, &type, p);
+        }
+        JS_FreeValue(ctx, p);
+        memset(&attribs[attrib_count], 0, sizeof attribs[attrib_count]);
+        attribs[attrib_count].vreg = (uint8_t)vreg;
+        attribs[attrib_count].comps = (uint8_t)comps;
+        attribs[attrib_count].type = (uint8_t)type;
+        attribs[attrib_count].offset = (uint16_t)off;
+        attrib_count++;
+      }
+      JS_FreeValue(ctx, el);
+    }
+  }
+
+  JS_ToUint32(ctx, &ibuf_id, argv[4]);
+  JS_ToUint32(ctx, &count, argv[5]);
+  JS_ToUint32(ctx, &first, argv[6]);
+
+  uint32_t tex_ids[TGPU_MAX_TEX_UNITS] = {0, 0, 0, 0};
+  int8_t tex_lin[TGPU_MAX_TEX_UNITS] = {-1, -1, -1, -1};
+  if (JS_IsArray(ctx, argv[7])) {
+    JSValue lenVal = JS_GetPropertyStr(ctx, argv[7], "length");
+    uint32_t len = 0;
+    JS_ToUint32(ctx, &len, lenVal);
+    JS_FreeValue(ctx, lenVal);
+    if (len > TGPU_MAX_TEX_UNITS) len = TGPU_MAX_TEX_UNITS;
+    for (uint32_t i = 0; i < len; i++) {
+      JSValue el = JS_GetPropertyUint32(ctx, argv[7], i);
+      if (JS_IsNumber(el)) {
+        JS_ToUint32(ctx, &tex_ids[i], el);
+      }
+      JS_FreeValue(ctx, el);
+    }
+  }
+
+  size_t vp_bytes = 0, fp_bytes = 0;
+  const float *vp_f = (const float *)get_typed_bytes(ctx, argv[8], &vp_bytes, NULL);
+  JS_ToUint32(ctx, &vp_slots, argv[9]);
+  const float *fp_f = (const float *)get_typed_bytes(ctx, argv[10], &fp_bytes, NULL);
+  JS_ToUint32(ctx, &fp_slots, argv[11]);
+  if (!vp_f || vp_bytes < vp_slots * 16u) vp_slots = 0;
+  if (!fp_f || fp_bytes < fp_slots * 16u) fp_slots = 0;
+
+  TgpuPipelineState st;
+  const TgpuPipelineState *st_ptr = NULL;
+  if (argc >= 13 && JS_IsObject(argv[12])) {
+    parse_pipeline_state(ctx, argv[12], &st);
+    st_ptr = &st;
+  }
+
+  tgpu_rsx_draw_3d(g_rsx, pipe_id, vbuf_id, stride, attribs, attrib_count,
+                   ibuf_id, count, first, tex_ids, tex_lin,
+                   vp_f, vp_slots, fp_f, fp_slots, st_ptr);
+  return JS_UNDEFINED;
+}
+
 /* __tgpu.endFrame() */
 static JSValue js_end_frame(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)ctx; (void)this_val; (void)argc; (void)argv;
@@ -203,12 +633,25 @@ bool tgpu_js_install(JSContext *ctx, tgpu_rsx *rsx, tgpu_spu *spu) {
   JS_SetPropertyStr(ctx, mod, "createPipeline", JS_NewCFunction(ctx, js_create_pipeline, "createPipeline", 2));
   JS_SetPropertyStr(ctx, mod, "createBuffer", JS_NewCFunction(ctx, js_create_buffer, "createBuffer", 1));
   JS_SetPropertyStr(ctx, mod, "writeBuffer", JS_NewCFunction(ctx, js_write_buffer, "writeBuffer", 3));
+  JS_SetPropertyStr(ctx, mod, "createVertexBuffer", JS_NewCFunction(ctx, js_create_vertex_buffer, "createVertexBuffer", 1));
+  JS_SetPropertyStr(ctx, mod, "updateVertexBuffer", JS_NewCFunction(ctx, js_update_vertex_buffer, "updateVertexBuffer", 3));
+  JS_SetPropertyStr(ctx, mod, "createIndexBuffer", JS_NewCFunction(ctx, js_create_index_buffer, "createIndexBuffer", 2));
   JS_SetPropertyStr(ctx, mod, "createTexture", JS_NewCFunction(ctx, js_create_texture, "createTexture", 4));
+  JS_SetPropertyStr(ctx, mod, "uploadTexture", JS_NewCFunction(ctx, js_upload_texture, "uploadTexture", 2));
+  JS_SetPropertyStr(ctx, mod, "createCubeTexture", JS_NewCFunction(ctx, js_create_cube_texture, "createCubeTexture", 3));
+  JS_SetPropertyStr(ctx, mod, "uploadCubeTexture", JS_NewCFunction(ctx, js_upload_cube_texture, "uploadCubeTexture", 2));
+  JS_SetPropertyStr(ctx, mod, "createRenderTarget", JS_NewCFunction(ctx, js_create_render_target, "createRenderTarget", 4));
+  JS_SetPropertyStr(ctx, mod, "beginRenderTarget", JS_NewCFunction(ctx, js_begin_render_target, "beginRenderTarget", 6));
+  JS_SetPropertyStr(ctx, mod, "endRenderTarget", JS_NewCFunction(ctx, js_end_render_target, "endRenderTarget", 0));
+  JS_SetPropertyStr(ctx, mod, "clear", JS_NewCFunction(ctx, js_clear, "clear", 5));
+  JS_SetPropertyStr(ctx, mod, "bindTexture", JS_NewCFunction(ctx, js_bind_texture, "bindTexture", 3));
+  JS_SetPropertyStr(ctx, mod, "setState", JS_NewCFunction(ctx, js_set_state, "setState", 1));
   JS_SetPropertyStr(ctx, mod, "syncGridToTexture", JS_NewCFunction(ctx, js_sync_grid_to_texture, "syncGridToTexture", 4));
   JS_SetPropertyStr(ctx, mod, "dispatchCompute", JS_NewCFunction(ctx, js_dispatch_compute, "dispatchCompute", 8));
   JS_SetPropertyStr(ctx, mod, "setRenderScale", JS_NewCFunction(ctx, js_set_render_scale, "setRenderScale", 1));
   JS_SetPropertyStr(ctx, mod, "beginFrame", JS_NewCFunction(ctx, js_begin_frame, "beginFrame", 4));
   JS_SetPropertyStr(ctx, mod, "draw", JS_NewCFunction(ctx, js_draw, "draw", 10));
+  JS_SetPropertyStr(ctx, mod, "draw3D", JS_NewCFunction(ctx, js_draw_3d, "draw3D", 13));
   JS_SetPropertyStr(ctx, mod, "endFrame", JS_NewCFunction(ctx, js_end_frame, "endFrame", 0));
   JS_SetPropertyStr(ctx, mod, "nowMs", JS_NewCFunction(ctx, js_now_ms, "nowMs", 0));
   JS_SetPropertyStr(ctx, mod, "getStats", JS_NewCFunction(ctx, js_get_stats, "getStats", 0));

@@ -78,6 +78,8 @@ async function runCompile() {
       const stages = transpileTgslToWgsl(tsSrc, {
         slots: rp.slots,
         baseDir: dirname(absShader),
+        vertexEntry: rp.vertexEntry,
+        fragmentEntry: rp.fragmentEntry,
       });
       if (!stages.vertexWgsl || !stages.fragmentWgsl) {
         throw new Error(`Shader ${rp.shaderFile} (${rp.id}) missing @vertex or @fragment stage`);

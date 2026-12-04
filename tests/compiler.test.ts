@@ -16,14 +16,19 @@ import { EXAMPLE_CATALOG } from '../examples/catalog.ts';
 const ROOT = resolve(import.meta.dir, '..');
 
 describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compiler', () => {
-  test('transpiles and compiles all 15 official TypeGPU examples cleanly', () => {
-    expect(EXAMPLE_CATALOG.length).toBe(15);
+  test('transpiles and compiles all 19 official TypeGPU examples cleanly', () => {
+    expect(EXAMPLE_CATALOG.length).toBe(19);
 
     for (const ex of EXAMPLE_CATALOG) {
       for (const rp of ex.renderPipelines) {
         const abs = join(ROOT, rp.shaderFile);
         const tsSrc = readFileSync(abs, 'utf8');
-        const stages = transpileTgslToWgsl(tsSrc, { slots: rp.slots, baseDir: dirname(abs) });
+        const stages = transpileTgslToWgsl(tsSrc, {
+          slots: rp.slots,
+          baseDir: dirname(abs),
+          vertexEntry: rp.vertexEntry,
+          fragmentEntry: rp.fragmentEntry,
+        });
         expect(stages.vertexWgsl).toBeDefined();
         expect(stages.fragmentWgsl).toBeDefined();
 
@@ -266,7 +271,12 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
       for (const rp of ex.renderPipelines) {
         const abs = join(ROOT, rp.shaderFile);
         const tsSrc = readFileSync(abs, 'utf8');
-        const stages = transpileTgslToWgsl(tsSrc, { slots: rp.slots, baseDir: dirname(abs) });
+        const stages = transpileTgslToWgsl(tsSrc, {
+          slots: rp.slots,
+          baseDir: dirname(abs),
+          vertexEntry: rp.vertexEntry,
+          fragmentEntry: rp.fragmentEntry,
+        });
         const mod = parseWgsl(stages.fragmentWgsl!);
         const rawFp = compileWgslToNv40(mod, 'fragment', {
           maxLoopSteps: rp.maxLoopSteps,
@@ -378,5 +388,117 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
     expect(auditShaderForTarget('ps3-rsx-spu', jelly.features).compatible).toBe(true);
     expect(auditShaderForTarget('3ds-pica200', jelly.features).compatible).toBe(false);
     expect(auditShaderForTarget('psp-gu-vfpu', jelly.features).strategy).toContain('VFPU Soft-Tile');
+  });
+
+  test('compiles texture_cube<f32> sampling to NV40 samplerCUBE and TEX/TXL CUBE', () => {
+    const wgsl = `
+      @group(0) @binding(0) var envCube: texture_cube<f32>;
+      @group(0) @binding(1) var samp: sampler;
+      @fragment
+      fn main(@location(0) dir: vec3f) -> @location(0) vec4f {
+        let a = textureSample(envCube, samp, normalize(dir));
+        let b = textureSampleLevel(envCube, samp, normalize(dir), 0.0);
+        return vec4f(mix(a.rgb, b.rgb, 0.5), 1.0);
+      }
+    `;
+    const fp = compileWgslToNv40(parseWgsl(wgsl), 'fragment');
+    expect(fp.asm).toContain('#var samplerCUBE uTex0 : : texunit 0 : -1 : 1');
+    expect(fp.asm).toContain('texture[0], CUBE;');
+    expect(fp.asm).toContain('TEX ');
+    expect(fp.asm).toContain('TXL ');
+    expect(fp.textures).toEqual([{ name: 'envCube', unit: 0, dim: 'CUBE' }]);
+  });
+
+  test('compiles mat4x4f * vec4f and mat3x3f * vec3f directly in both VP2.0 and FP2.0 without leaking regs', () => {
+    const wgsl = `
+      struct Xform {
+        mvp: mat4x4f,
+        normalMat: mat3x3f,
+        extra: vec4f,
+      };
+      @group(0) @binding(0) var<uniform> u: Xform;
+      @vertex
+      fn vs(@location(0) pos: vec3f, @location(1) nrm: vec3f) -> @builtin(position) vec4f {
+        let wn = u.normalMat * nrm;
+        return u.mvp * vec4f(pos + wn * u.extra.x, 1.0);
+      }
+      @fragment
+      fn fs(@location(0) wp: vec3f, @location(1) nrm: vec3f) -> @location(0) vec4f {
+        let lp = u.mvp * vec4f(wp, 1.0);
+        let wn = u.normalMat * nrm;
+        return vec4f(wn * lp.w + u.extra.xyz, 1.0);
+      }
+    `;
+    const mod = parseWgsl(wgsl);
+    const vp = compileWgslToNv40(mod, 'vertex');
+    const fp = compileWgslToNv40(mod, 'fragment');
+
+    // VP: direct c[0..3] MUL+MAD for mat4x4f * vec4f and c[4..6] for mat3x3f * vec3f
+    expect(vp.asm).toContain('MUL ');
+    expect(vp.asm).toContain(', c[0], ');
+    expect(vp.asm).toContain(', c[1], ');
+    expect(vp.asm).toContain(', c[2], ');
+    expect(vp.asm).toContain(', c[3], ');
+    expect(vp.asm).toContain(', c[4], ');
+    expect(vp.asm).toContain(', c[6], ');
+    expect(vp.maxRegisterUsed).toBeLessThanOrEqual(8);
+
+    // FP: direct c[0..3] MUL+MAD for mat4x4f * vec4f (used by shadow_main!)
+    expect(fp.asm).toContain(', c[0], ');
+    expect(fp.asm).toContain(', c[3], ');
+    expect(fp.asm).toContain(', c[4], ');
+    expect(fp.maxRegisterUsed).toBeLessThanOrEqual(10);
+
+    // Verify exact column-major multiplication convention against packUniforms
+    const packed = new Float32Array(32);
+    // Column-major translation matrix: translate by (10, 20, 30) -> col 3 = [10, 20, 30, 1]
+    const transMat = new Float32Array([
+      1, 0, 0, 0,
+      0, 1, 0, 0,
+      0, 0, 1, 0,
+      10, 20, 30, 1,
+    ]);
+    packUniforms(packed, vp.uniforms, { mvp: transMat });
+    // Evaluate c[0]*x + c[1]*y + c[2]*z + c[3]*w for v = (1, 2, 3, 1)
+    const v = [1, 2, 3, 1];
+    const res = [0, 0, 0, 0];
+    for (let col = 0; col < 4; col++) {
+      for (let row = 0; row < 4; row++) {
+        res[row]! += packed[col * 4 + row]! * v[col]!;
+      }
+    }
+    expect(res).toEqual([11, 22, 33, 1]);
+  });
+
+  test('reflects multiple vertex attributes (v[0..3]), varyings (TEX0..TEX4), and void fragment fallback', () => {
+    const wgsl = `
+      struct VOut {
+        @builtin(position) pos: vec4f,
+        @location(0) a: vec3f,
+        @location(1) b: vec3f,
+        @location(2) c: vec2f,
+        @location(3) d: vec3f,
+        @location(4) e: vec2f,
+      };
+      @vertex
+      fn vs(
+        @location(0) p: vec3f,
+        @location(1) n: vec3f,
+        @location(2) uv: vec2f,
+        @location(3) col: vec3f,
+      ) -> VOut {
+        return VOut(vec4f(p, 1.0), p, n, uv, col, uv * 2.0);
+      }
+      @fragment
+      fn fs_void(@location(0) a: vec3f) {}
+    `;
+    const mod = parseWgsl(wgsl);
+    const vp = compileWgslToNv40(mod, 'vertex');
+    expect(vp.attributes.map((a) => a.vreg)).toEqual([0, 1, 2, 3]);
+    expect(vp.varyings.map((v) => v.texUnit)).toEqual([0, 1, 2, 3, 4]);
+    expect(vp.asm).toContain('o[TEX4]');
+
+    const fp = compileWgslToNv40(mod, 'fragment');
+    expect(fp.asm).toContain('MOV o[COLR],');
   });
 });
