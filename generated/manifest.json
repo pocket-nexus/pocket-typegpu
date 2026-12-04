@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T07:44:36.788Z",
+  "generatedAt": "2026-12-04T14:41:40.136Z",
   "target": "ps3-rsx-spu",
   "pipelines": [
     {
@@ -2782,6 +2782,390 @@
       ],
       "vpPakKey": "shaders/fluid.vpo",
       "fpPakKey": "shaders/fluid.fpo"
+    },
+    {
+      "id": "fluid_atomics",
+      "exampleId": "fluid-with-atomics",
+      "vpBytes": 592,
+      "fpBytes": 4320,
+      "vpInstr": 22,
+      "fpInstr": 160,
+      "vpRegs": 5,
+      "fpRegs": 17,
+      "vpUniformSlots": 0,
+      "fpUniformSlots": 2,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [],
+      "fpUniforms": [
+        {
+          "uniform": "u",
+          "field": "aspect",
+          "type": "f32",
+          "slot": 0,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "palette",
+          "type": "f32",
+          "slot": 0,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "time",
+          "type": "f32",
+          "slot": 0,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "stirX",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "stirY",
+          "type": "f32",
+          "slot": 1,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "pad0",
+          "type": "f32",
+          "slot": 1,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "pad1",
+          "type": "f32",
+          "slot": 1,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "pad2",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "fluidTex",
+          "unit": 0,
+          "dim": "2D"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "vid",
+          "location": 0,
+          "vreg": 0,
+          "type": "u32",
+          "builtin": "vertex_index"
+        }
+      ],
+      "vpPakKey": "shaders/fluid_atomics.vpo",
+      "fpPakKey": "shaders/fluid_atomics.fpo"
+    },
+    {
+      "id": "sort",
+      "exampleId": "sort",
+      "vpBytes": 592,
+      "fpBytes": 5984,
+      "vpInstr": 22,
+      "fpInstr": 234,
+      "vpRegs": 5,
+      "fpRegs": 21,
+      "vpUniformSlots": 0,
+      "fpUniformSlots": 1,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [],
+      "fpUniforms": [
+        {
+          "uniform": "u",
+          "field": "aspect",
+          "type": "f32",
+          "slot": 0,
+          "comp": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "progress",
+          "type": "f32",
+          "slot": 0,
+          "comp": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "verifiedOk",
+          "type": "f32",
+          "slot": 0,
+          "comp": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "time",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "barsTex",
+          "unit": 0,
+          "dim": "2D"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "vid",
+          "location": 0,
+          "vreg": 0,
+          "type": "u32",
+          "builtin": "vertex_index"
+        }
+      ],
+      "vpPakKey": "shaders/sort.vpo",
+      "fpPakKey": "shaders/sort.fpo"
+    },
+    {
+      "id": "slime_3d",
+      "exampleId": "slime-mold-3d",
+      "vpBytes": 592,
+      "fpBytes": 3280,
+      "vpInstr": 22,
+      "fpInstr": 127,
+      "vpRegs": 5,
+      "fpRegs": 17,
+      "vpUniformSlots": 0,
+      "fpUniformSlots": 4,
+      "vpHasLoops": false,
+      "fpHasLoops": true,
+      "vpUniforms": [],
+      "fpUniforms": [
+        {
+          "uniform": "u",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "u",
+          "field": "aspect",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camRight",
+          "type": "vec3f",
+          "slot": 1,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "u",
+          "field": "densityGain",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camUp",
+          "type": "vec3f",
+          "slot": 2,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "u",
+          "field": "palette",
+          "type": "f32",
+          "slot": 2,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "u",
+          "field": "camFwd",
+          "type": "vec3f",
+          "slot": 3,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "u",
+          "field": "time",
+          "type": "f32",
+          "slot": 3,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [
+        {
+          "name": "volTex",
+          "unit": 0,
+          "dim": "3D"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "vid",
+          "location": 0,
+          "vreg": 0,
+          "type": "u32",
+          "builtin": "vertex_index"
+        }
+      ],
+      "vpPakKey": "shaders/slime_3d.vpo",
+      "fpPakKey": "shaders/slime_3d.fpo"
+    },
+    {
+      "id": "mesh_skinning",
+      "exampleId": "mesh-skinning",
+      "vpBytes": 1792,
+      "fpBytes": 4688,
+      "vpInstr": 67,
+      "fpInstr": 168,
+      "vpRegs": 10,
+      "fpRegs": 23,
+      "vpUniformSlots": 20,
+      "fpUniformSlots": 2,
+      "vpHasLoops": false,
+      "fpHasLoops": false,
+      "vpUniforms": [
+        {
+          "uniform": "vpU",
+          "field": "viewProj",
+          "type": "mat4x4f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "bones[0]",
+          "type": "mat4x4f",
+          "slot": 4,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "bones[1]",
+          "type": "mat4x4f",
+          "slot": 8,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "bones[2]",
+          "type": "mat4x4f",
+          "slot": 12,
+          "comp": 0,
+          "floats": 16
+        },
+        {
+          "uniform": "vpU",
+          "field": "bones[3]",
+          "type": "mat4x4f",
+          "slot": 16,
+          "comp": 0,
+          "floats": 16
+        }
+      ],
+      "fpUniforms": [
+        {
+          "uniform": "fpU",
+          "field": "camPos",
+          "type": "vec3f",
+          "slot": 0,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "heatmapMode",
+          "type": "f32",
+          "slot": 0,
+          "comp": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "fpU",
+          "field": "lightDir",
+          "type": "vec3f",
+          "slot": 1,
+          "comp": 0,
+          "floats": 3
+        },
+        {
+          "uniform": "fpU",
+          "field": "isFloor",
+          "type": "f32",
+          "slot": 1,
+          "comp": 3,
+          "floats": 1
+        }
+      ],
+      "textures": [],
+      "attributes": [
+        {
+          "name": "pos",
+          "location": 0,
+          "vreg": 0,
+          "type": "vec3f"
+        },
+        {
+          "name": "normal",
+          "location": 1,
+          "vreg": 1,
+          "type": "vec3f"
+        },
+        {
+          "name": "joints",
+          "location": 2,
+          "vreg": 2,
+          "type": "vec4f"
+        },
+        {
+          "name": "weights",
+          "location": 3,
+          "vreg": 3,
+          "type": "vec4f"
+        }
+      ],
+      "vpPakKey": "shaders/mesh_skinning.vpo",
+      "fpPakKey": "shaders/mesh_skinning.fpo"
     }
   ],
   "computes": [
@@ -3937,6 +4321,818 @@
       "hasWorkgroupBarrier": false,
       "usesAtomics": false,
       "dispatcherFn": "tg_dispatch_fluid_advect_dye"
+    },
+    {
+      "id": "fluid_atom_splat",
+      "exampleId": "fluid-with-atomics",
+      "kernelIndex": 11,
+      "workgroupSize": [
+        64,
+        1,
+        1
+      ],
+      "storages": [
+        {
+          "name": "particlesIn",
+          "slot": 0,
+          "elemType": "tg_FluidParticle",
+          "elemBytes": 16,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "atomicGrid",
+          "slot": 1,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "gridSize",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "particleCount",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "splashBurst",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "palette",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "dt",
+          "type": "f32",
+          "floatOffset": 4,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "time",
+          "type": "f32",
+          "floatOffset": 5,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "gravX",
+          "type": "f32",
+          "floatOffset": 6,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "gravY",
+          "type": "f32",
+          "floatOffset": 7,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirX",
+          "type": "f32",
+          "floatOffset": 8,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirY",
+          "type": "f32",
+          "floatOffset": 9,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirActive",
+          "type": "f32",
+          "floatOffset": 10,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "f32",
+          "floatOffset": 11,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 12,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_fluid_atom_splat"
+    },
+    {
+      "id": "fluid_atom_resolve",
+      "exampleId": "fluid-with-atomics",
+      "kernelIndex": 12,
+      "workgroupSize": [
+        8,
+        8,
+        1
+      ],
+      "storages": [
+        {
+          "name": "atomicGrid",
+          "slot": 0,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        },
+        {
+          "name": "gridIn",
+          "slot": 1,
+          "elemType": "tg_vec4",
+          "elemBytes": 16,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "gridOut",
+          "slot": 2,
+          "elemType": "tg_vec4",
+          "elemBytes": 16,
+          "access": "read_write",
+          "isAtomic": false
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "gridSize",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "particleCount",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "splashBurst",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "palette",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "dt",
+          "type": "f32",
+          "floatOffset": 4,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "time",
+          "type": "f32",
+          "floatOffset": 5,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "gravX",
+          "type": "f32",
+          "floatOffset": 6,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "gravY",
+          "type": "f32",
+          "floatOffset": 7,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirX",
+          "type": "f32",
+          "floatOffset": 8,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirY",
+          "type": "f32",
+          "floatOffset": 9,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirActive",
+          "type": "f32",
+          "floatOffset": 10,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "f32",
+          "floatOffset": 11,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 12,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_fluid_atom_resolve"
+    },
+    {
+      "id": "fluid_atom_advect",
+      "exampleId": "fluid-with-atomics",
+      "kernelIndex": 13,
+      "workgroupSize": [
+        64,
+        1,
+        1
+      ],
+      "storages": [
+        {
+          "name": "particlesIn",
+          "slot": 0,
+          "elemType": "tg_FluidParticle",
+          "elemBytes": 16,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "particlesOut",
+          "slot": 1,
+          "elemType": "tg_FluidParticle",
+          "elemBytes": 16,
+          "access": "read_write",
+          "isAtomic": false
+        },
+        {
+          "name": "gridIn",
+          "slot": 2,
+          "elemType": "tg_vec4",
+          "elemBytes": 16,
+          "access": "read",
+          "isAtomic": false
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "gridSize",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "particleCount",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "splashBurst",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "palette",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "dt",
+          "type": "f32",
+          "floatOffset": 4,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "time",
+          "type": "f32",
+          "floatOffset": 5,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "gravX",
+          "type": "f32",
+          "floatOffset": 6,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "gravY",
+          "type": "f32",
+          "floatOffset": 7,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirX",
+          "type": "f32",
+          "floatOffset": 8,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirY",
+          "type": "f32",
+          "floatOffset": 9,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "stirActive",
+          "type": "f32",
+          "floatOffset": 10,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "f32",
+          "floatOffset": 11,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 12,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": false,
+      "dispatcherFn": "tg_dispatch_fluid_atom_advect"
+    },
+    {
+      "id": "sort_histogram",
+      "exampleId": "sort",
+      "kernelIndex": 14,
+      "workgroupSize": [
+        64,
+        1,
+        1
+      ],
+      "storages": [
+        {
+          "name": "keysIn",
+          "slot": 0,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "histAtomic",
+          "slot": 1,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "count",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "buckets",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad1",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 4,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_sort_histogram"
+    },
+    {
+      "id": "sort_prefix",
+      "exampleId": "sort",
+      "kernelIndex": 15,
+      "workgroupSize": [
+        256,
+        1,
+        1
+      ],
+      "storages": [
+        {
+          "name": "histAtomic",
+          "slot": 0,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        },
+        {
+          "name": "offsetsAtomic",
+          "slot": 1,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        }
+      ],
+      "uniforms": [],
+      "uniformFloats": 0,
+      "usesWorkgroupMemory": true,
+      "hasWorkgroupBarrier": true,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_sort_prefix"
+    },
+    {
+      "id": "sort_scatter",
+      "exampleId": "sort",
+      "kernelIndex": 16,
+      "workgroupSize": [
+        64,
+        1,
+        1
+      ],
+      "storages": [
+        {
+          "name": "keysIn",
+          "slot": 0,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "offsetsAtomic",
+          "slot": 1,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        },
+        {
+          "name": "keysOutAtomic",
+          "slot": 2,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "count",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "buckets",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad1",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 4,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_sort_scatter"
+    },
+    {
+      "id": "slime3d_agents",
+      "exampleId": "slime-mold-3d",
+      "kernelIndex": 17,
+      "workgroupSize": [
+        64,
+        1,
+        1
+      ],
+      "storages": [
+        {
+          "name": "agentsIn",
+          "slot": 0,
+          "elemType": "tg_Agent3D",
+          "elemBytes": 32,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "agentsOut",
+          "slot": 1,
+          "elemType": "tg_Agent3D",
+          "elemBytes": 32,
+          "access": "read_write",
+          "isAtomic": false
+        },
+        {
+          "name": "volIn",
+          "slot": 2,
+          "elemType": "float",
+          "elemBytes": 4,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "depositAtomic",
+          "slot": 3,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "volSize",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "agentCount",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "seed",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "dt",
+          "type": "f32",
+          "floatOffset": 4,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "moveSpeed",
+          "type": "f32",
+          "floatOffset": 5,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "sensorAngle",
+          "type": "f32",
+          "floatOffset": 6,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "sensorDist",
+          "type": "f32",
+          "floatOffset": 7,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "turnSpeed",
+          "type": "f32",
+          "floatOffset": 8,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "evapRate",
+          "type": "f32",
+          "floatOffset": 9,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "depositGain",
+          "type": "f32",
+          "floatOffset": 10,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "diffuseMix",
+          "type": "f32",
+          "floatOffset": 11,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 12,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_slime3d_agents"
+    },
+    {
+      "id": "slime3d_diffuse",
+      "exampleId": "slime-mold-3d",
+      "kernelIndex": 18,
+      "workgroupSize": [
+        8,
+        8,
+        4
+      ],
+      "storages": [
+        {
+          "name": "volIn",
+          "slot": 0,
+          "elemType": "float",
+          "elemBytes": 4,
+          "access": "read",
+          "isAtomic": false
+        },
+        {
+          "name": "volOut",
+          "slot": 1,
+          "elemType": "float",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": false
+        },
+        {
+          "name": "depositAtomic",
+          "slot": 2,
+          "elemType": "uint32_t",
+          "elemBytes": 4,
+          "access": "read_write",
+          "isAtomic": true,
+          "atomicScalar": "u32"
+        }
+      ],
+      "uniforms": [
+        {
+          "uniform": "params",
+          "field": "volSize",
+          "type": "u32",
+          "floatOffset": 0,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "agentCount",
+          "type": "u32",
+          "floatOffset": 1,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "seed",
+          "type": "u32",
+          "floatOffset": 2,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "pad0",
+          "type": "u32",
+          "floatOffset": 3,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "dt",
+          "type": "f32",
+          "floatOffset": 4,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "moveSpeed",
+          "type": "f32",
+          "floatOffset": 5,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "sensorAngle",
+          "type": "f32",
+          "floatOffset": 6,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "sensorDist",
+          "type": "f32",
+          "floatOffset": 7,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "turnSpeed",
+          "type": "f32",
+          "floatOffset": 8,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "evapRate",
+          "type": "f32",
+          "floatOffset": 9,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "depositGain",
+          "type": "f32",
+          "floatOffset": 10,
+          "floats": 1
+        },
+        {
+          "uniform": "params",
+          "field": "diffuseMix",
+          "type": "f32",
+          "floatOffset": 11,
+          "floats": 1
+        }
+      ],
+      "uniformFloats": 12,
+      "usesWorkgroupMemory": false,
+      "hasWorkgroupBarrier": false,
+      "usesAtomics": true,
+      "dispatcherFn": "tg_dispatch_slime3d_diffuse"
     }
   ]
 }

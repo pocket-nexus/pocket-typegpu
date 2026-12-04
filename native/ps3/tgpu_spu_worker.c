@@ -61,6 +61,16 @@ static inline float tg_smoothstepf(float e0, float e1, float x) {
   float t = tg_clampf(d != 0.0f ? (x - e0) / d : 0.0f, 0.0f, 1.0f);
   return t * t * (3.0f - 2.0f * t);
 }
+static inline float tg_bitcast_u32_to_f32(uint32_t u) {
+  float f = 0.0f;
+  memcpy(&f, &u, sizeof f);
+  return f;
+}
+static inline uint32_t tg_bitcast_f32_to_u32(float f) {
+  uint32_t u = 0u;
+  memcpy(&u, &f, sizeof u);
+  return u;
+}
 
 /* vec2f */
 static inline tg_vec2 tg_v2_make(float x, float y) { tg_vec2 v = {x, y}; return v; }
@@ -196,8 +206,8 @@ static inline tg_ivec3 tg_iv3_sub(tg_ivec3 a, tg_ivec3 b) { return tg_iv3_make(a
 static inline tg_ivec3 tg_iv3_mul(tg_ivec3 a, tg_ivec3 b) { return tg_iv3_make(a.x * b.x, a.y * b.y, a.z * b.z); }
 static inline tg_ivec3 tg_iv3_neg(tg_ivec3 a) { return tg_iv3_make(-a.x, -a.y, -a.z); }
 
-/* ---- SPU Local Store Memory Arena & Software DMA Cache (~145 KiB total BSS in 256 KiB LS) ---- */
-#define TGPU_SPU_ARENA_BYTES      (128u * 1024u)
+/* ---- SPU Local Store Memory Arena & Software DMA Cache (~114 KiB total BSS in 256 KiB LS) ---- */
+#define TGPU_SPU_ARENA_BYTES      (96u * 1024u)
 #define TGPU_SPU_CACHE_LINES      16u
 #define TGPU_SPU_CACHE_LINE_SHIFT 10u /* 1 KiB line */
 #define TGPU_SPU_CACHE_LINE_SIZE  (1u << TGPU_SPU_CACHE_LINE_SHIFT)
@@ -210,6 +220,16 @@ static uint32_t g_cache_tag[TGPU_SPU_CACHE_LINES];
 static uint8_t g_cache_straddle[64] __attribute__((aligned(16)));
 static uint32_t g_rd_ea[TGPU_SPU_MAX_BUFFERS];
 static uint8_t g_atomic_line[128] __attribute__((aligned(128)));
+static uint32_t g_spu_id = 0u;
+
+static inline void tgpu_atomic_backoff(uint32_t *attempt) {
+  uint32_t a = (*attempt)++;
+  if (a > 6u) a = 6u;
+  uint32_t spins = ((g_spu_id + 1u) * 13u) << a;
+  for (volatile uint32_t k = 0u; k < spins; ++k) {
+    __asm__ volatile("nop");
+  }
+}
 
 /* ---- Generic Chunked 16 KiB Cell MFC DMA Streaming Helpers (buffers > 16 KiB & > 64 KiB) ---- */
 static void tgpu_dma_get_chunked(void *ls, uint32_t ea, uint32_t bytes, uint32_t tag) {
@@ -290,154 +310,209 @@ static inline const void *tgpu_cache_fetch(uint32_t base_ea, uint32_t byte_off, 
 }
 
 /* ---- Real Cell SPU MFC Hardware LL/SC Atomic Operations (128-byte Lock-Line Reservations) ---- */
-static inline uint32_t tgpu_spu_atomic_load_u32(uint64_t ea) {
+/* Marked noinline to keep SPU Local Store .text compact; MFC DMA latency dominates call overhead. */
+#define TGPU_SPU_ATOMIC_FN static __attribute__((noinline, unused))
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_load_u32(uint64_t ea) {
   uint64_t line_ea = ea & ~127ull;
   uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
   mfc_getllar(g_atomic_line, line_ea, 0, 0);
   (void)mfc_read_atomic_status();
-  return ((const uint32_t *)g_atomic_line)[idx];
+  __asm__ volatile("" ::: "memory");
+  return words[idx];
 }
 
-static inline void tgpu_spu_atomic_store_u32(uint64_t ea, uint32_t val) {
+TGPU_SPU_ATOMIC_FN void tgpu_spu_atomic_store_u32(uint64_t ea, uint32_t val) {
   uint64_t line_ea = ea & ~127ull;
   uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    words[idx] = val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-}
-
-static inline uint32_t tgpu_spu_atomic_add_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = old_val + val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_sub_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = old_val - val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_max_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = val > old_val ? val : old_val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_min_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = val < old_val ? val : old_val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_and_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = old_val & val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_or_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = old_val | val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_xor_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = old_val ^ val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline uint32_t tgpu_spu_atomic_xchg_u32(uint64_t ea, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  uint32_t old_val;
-  do {
-    mfc_getllar(g_atomic_line, line_ea, 0, 0);
-    (void)mfc_read_atomic_status();
-    old_val = words[idx];
-    words[idx] = val;
-    mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
-}
-
-static inline tg_atomic_cas_u32 tgpu_spu_atomic_cas_u32(uint64_t ea, uint32_t cmp, uint32_t val) {
-  uint64_t line_ea = ea & ~127ull;
-  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  uint32_t *words = (uint32_t *)g_atomic_line;
-  tg_atomic_cas_u32 res = {0u, 0};
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t attempt = 0u;
   for (;;) {
     mfc_getllar(g_atomic_line, line_ea, 0, 0);
     (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    if (words[idx] == val) return;
+    words[idx] = val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_add_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    if (val == 0u) return old_val;
+    words[idx] = old_val + val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_sub_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    if (val == 0u) return old_val;
+    words[idx] = old_val - val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_max_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    if (val <= old_val) return old_val;
+    words[idx] = val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_min_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    if (val >= old_val) return old_val;
+    words[idx] = val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_and_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    uint32_t next_val = old_val & val;
+    if (next_val == old_val) return old_val;
+    words[idx] = next_val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_or_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    uint32_t next_val = old_val | val;
+    if (next_val == old_val) return old_val;
+    words[idx] = next_val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_xor_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    if (val == 0u) return old_val;
+    words[idx] = old_val ^ val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN uint32_t tgpu_spu_atomic_xchg_u32(uint64_t ea, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  uint32_t old_val;
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
+    old_val = words[idx];
+    if (old_val == val) return old_val;
+    words[idx] = val;
+    spu_dsync();
+    mfc_putllc(g_atomic_line, line_ea, 0, 0);
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
+}
+
+TGPU_SPU_ATOMIC_FN tg_atomic_cas_u32 tgpu_spu_atomic_cas_u32(uint64_t ea, uint32_t cmp, uint32_t val) {
+  uint64_t line_ea = ea & ~127ull;
+  uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
+  volatile uint32_t *words = (volatile uint32_t *)g_atomic_line;
+  tg_atomic_cas_u32 res = {0u, 0};
+  uint32_t attempt = 0u;
+  for (;;) {
+    mfc_getllar(g_atomic_line, line_ea, 0, 0);
+    (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
     uint32_t old_val = words[idx];
     res.old_value = old_val;
     if (old_val != cmp) {
@@ -445,11 +520,13 @@ static inline tg_atomic_cas_u32 tgpu_spu_atomic_cas_u32(uint64_t ea, uint32_t cm
       return res;
     }
     words[idx] = val;
+    spu_dsync();
     mfc_putllc(g_atomic_line, line_ea, 0, 0);
-    if (mfc_read_atomic_status() == 0u) {
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) {
       res.exchanged = 1;
       return res;
     }
+    tgpu_atomic_backoff(&attempt);
   }
 }
 
@@ -466,33 +543,43 @@ static inline int32_t tgpu_spu_atomic_add_i32(uint64_t ea, int32_t val) {
 static inline int32_t tgpu_spu_atomic_sub_i32(uint64_t ea, int32_t val) {
   return (int32_t)tgpu_spu_atomic_sub_u32(ea, (uint32_t)val);
 }
-static inline int32_t tgpu_spu_atomic_max_i32(uint64_t ea, int32_t val) {
+TGPU_SPU_ATOMIC_FN int32_t tgpu_spu_atomic_max_i32(uint64_t ea, int32_t val) {
   uint64_t line_ea = ea & ~127ull;
   uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  int32_t *words = (int32_t *)g_atomic_line;
+  volatile int32_t *words = (volatile int32_t *)g_atomic_line;
   int32_t old_val;
-  do {
+  uint32_t attempt = 0u;
+  for (;;) {
     mfc_getllar(g_atomic_line, line_ea, 0, 0);
     (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
     old_val = words[idx];
-    words[idx] = val > old_val ? val : old_val;
+    if (val <= old_val) return old_val;
+    words[idx] = val;
+    spu_dsync();
     mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
 }
-static inline int32_t tgpu_spu_atomic_min_i32(uint64_t ea, int32_t val) {
+TGPU_SPU_ATOMIC_FN int32_t tgpu_spu_atomic_min_i32(uint64_t ea, int32_t val) {
   uint64_t line_ea = ea & ~127ull;
   uint32_t idx = (uint32_t)((ea & 127ull) >> 2u);
-  int32_t *words = (int32_t *)g_atomic_line;
+  volatile int32_t *words = (volatile int32_t *)g_atomic_line;
   int32_t old_val;
-  do {
+  uint32_t attempt = 0u;
+  for (;;) {
     mfc_getllar(g_atomic_line, line_ea, 0, 0);
     (void)mfc_read_atomic_status();
+    __asm__ volatile("" ::: "memory");
     old_val = words[idx];
-    words[idx] = val < old_val ? val : old_val;
+    if (val >= old_val) return old_val;
+    words[idx] = val;
+    spu_dsync();
     mfc_putllc(g_atomic_line, line_ea, 0, 0);
-  } while (mfc_read_atomic_status() != 0u);
-  return old_val;
+    if ((mfc_read_atomic_status() & MFC_PUTLLC_STATUS) == 0u) return old_val;
+    tgpu_atomic_backoff(&attempt);
+  }
 }
 static inline tg_atomic_cas_i32 tgpu_spu_atomic_cas_i32(uint64_t ea, int32_t cmp, int32_t val) {
   tg_atomic_cas_u32 r = tgpu_spu_atomic_cas_u32(ea, (uint32_t)cmp, (uint32_t)val);
@@ -714,6 +801,7 @@ int main(uint64_t job_ea, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
     }
 
     if (g_job.cmd == TGPU_SPU_CMD_DISPATCH_GENERIC) {
+      g_spu_id = g_job.spu_id;
       tgpu_spu_dispatch_generated(&g_job);
     } else if (g_job.cmd == TGPU_SPU_CMD_RUN) {
       if (g_job.kernel_id == TGPU_KERNEL_BOIDS_SIM) {

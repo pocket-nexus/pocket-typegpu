@@ -2,13 +2,21 @@
 
 > **Bring [TypeGPU](https://docs.swmansion.com/TypeGPU/) (`'use gpu'` TypeScript shaders & compute) to consoles and handhelds with no browser and no WebGPU/wgpu — starting on real PlayStation 3 hardware (RSX NV40 + Cell 6×SPU).**
 
-Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **26 ported official TypeGPU examples live at 1080p HDMI output** (Phase 2 PS3 Full-Stack Parity **COMPLETE** — see [`ROADMAP.md`](ROADMAP.md)).
+Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **30 ported official TypeGPU examples live at 1080p HDMI output** (Phase 2.5 PS3 Ultimate Parity in progress — see [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
 ## Live PlayStation 3 Hardware Gallery (`1920×1080` HDMI Captures)
 
 All screenshots below are **real, unedited framebuffer captures** from a PlayStation 3 Slim (CECH-2512B, 4.81 CEX, RSX NV40 + 6× Cell SPU), compiled directly from [`examples/shaders/*.tgpu.ts`](examples/shaders/) with zero hand-written WGSL or assembly:
+
+| `simulation/fluid-with-atomics` (**6×SPU `0.37 ms`**, Live LL/SC `1536` Atomics) | `algorithms/sort` (**6×SPU `0.06 ms`**, `SORTED OK (512)` `buffer.read()`) |
+|---|---|
+| ![Atomic FLIP Fluid on PS3](docs/images/27-fluid-atomics.jpg) | ![Atomic Parallel Sort on PS3](docs/images/28-sort.jpg) |
+
+| `simulation/slime-mold-3d` (**6×SPU `2.14 ms` → `32³` HW 3D Tex**, 30 FPS) | `simple/mesh-skinning` (**43 FPS @ 1080p**, VP2.0 4-Bone `mat4x4f` LBS) |
+|---|---|
+| ![3D Slime Mold Volume on PS3](docs/images/29-slime3d.jpg) | ![3D Skeletal Mesh Skinning on PS3](docs/images/30-skinning.jpg) |
 
 | `algorithms/matrix-multiplication` (**6×SPU `0.81 ms`**, `ERR 0.0000` `buffer.read()`) | `simulation/fluid-double-buffering` (**60 FPS @ 1080p**, 5-Pass 6×SPU `1.41 ms`) |
 |---|---|
@@ -118,6 +126,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full multi-target hardw
 | 24 | [`simulation/gravity`](examples/shaders/gravity.tgpu.ts) | **Cell 6×SPU `gravity_step`** (320-body 3D, 3 bufs) + RSX 3D Glow (`25i`) | `1080p` | **60 FPS** (`16.7 ms`), **6×SPU `1.38 ms`** |
 | 25 | [`simulation/confetti`](examples/shaders/confetti.tgpu.ts) | **Cell 6×SPU `confetti_step`** (512 ribbons, 64 KiB quad out) + RSX (`24i`) | `1080p` | **60 FPS** (`16.7 ms`), **6×SPU `0.12 ms`** |
 | 26 | [`simulation/fluid-double-buffering`](examples/shaders/fluid-double-buffering.tgpu.ts) | **Cell 6×SPU 5-Pass Navier-Stokes** (`64×64`, 6 Jacobi) + RSX (`48i`) | `1080p` | **60 FPS** (`16.7 ms`), **6×SPU `1.41 ms`** |
+| 27 | [`simulation/fluid-with-atomics`](examples/shaders/fluid-with-atomics.tgpu.ts) | **Cell 6×SPU LL/SC `atomicAdd`/`Max`** (3 kernels, 1536 splats) + RSX (`160i`) | `1080p` | **30 FPS** (`33.4 ms`), **6×SPU `0.37 ms`** |
+| 28 | [`algorithms/sort`](examples/shaders/sort.tgpu.ts) | **Cell 6×SPU Atomic Histogram + LS Scan + Scatter** (3 kernels) + RSX (`234i`) | `1080p` | **30 FPS**, **6×SPU `0.06 ms`**, **`SORTED OK (512)`** |
+| 29 | [`simulation/slime-mold-3d`](examples/shaders/slime-mold-3d.tgpu.ts) | **Cell 6×SPU 3D Physarum** → Morton-3D RSX `32³` `3D` Tex (`127i` `LOOP`) | `720p→1080p` | **30 FPS** (`33.4 ms`), **6×SPU `2.14 ms`** |
+| 30 | [`simple/mesh-skinning`](examples/shaders/mesh-skinning.tgpu.ts) | VP `67i/10r` (4-Bone `array<mat4x4f, 4>` LBS) · FP `168i/23r` | `1080p` | **43 FPS** (`23.4 ms`) |
 
 ---
 
@@ -148,10 +160,10 @@ pocket-typegpu/
 │       ├── runtime/                 # TypeGPU-compatible JS runtime shim (QuickJS)
 │       └── cli.ts                   # End-to-end shader compiler & target auditor
 ├── examples/
-│   ├── shaders/*.tgpu.ts            # 26 official TypeGPU examples in 'use gpu' TS
+│   ├── shaders/*.tgpu.ts            # 30 official TypeGPU examples in 'use gpu' TS
 │   ├── mesh3d.ts                    # Procedural 3D meshes & mat4/cubemap builders
 │   ├── catalog.ts                   # Example pipeline & feature manifest
-│   └── runners.ts                   # Interactive DualShock 3 runners for all 26 demos
+│   └── runners.ts                   # Interactive DualShock 3 runners for all 30 demos
 ├── native/ps3/                      # Standalone PS3 Homebrew (TGPU00001)
 │   ├── rsx_tgpu.{h,c}               # Dynamic RSX NV40 pipeline + multi-res RTT engine
 │   ├── tgpu_spu.{h,c}               # Cell 6xSPU compute pool host controller
@@ -176,7 +188,7 @@ Requires [Bun](https://bun.sh), Docker (`hldtux/ps3dev:latest` for `cgcomp`/`ppu
 # 1. Run compiler & multi-target unit tests
 bun test
 
-# 2. Transpile all 26 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
+# 2. Transpile all 30 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
 bun run compile:shaders
 
 # 3. Inspect PS3 / Vita / 3DS / PSP compatibility matrix
@@ -191,7 +203,7 @@ PS3_IP=192.168.8.143 bun run deploy:ps3
 ```
 
 ### DualShock 3 Controls
-- **`L1 / R1`**: Switch between all 26 official TypeGPU examples
+- **`L1 / R1`**: Switch between all 30 official TypeGPU examples
 - **`○` (Circle)**: Cycle live render scale (`1080p` / `720p` / `540p` / `360p` → 1080p RSX upscale)
 - **`SELECT`**: Toggle 3× Retina telemetry HUD
 - **`× / □ / △ / D-Pad / Sticks`**: Per-example live controls (drag Jelly Slider spring physics, swap Vaporrave `tgpu.slot` Circles/Grid, cycle Boids presets & palettes, paint live cells in Game of Life, orbit Ray Marching / Phong / Clouds, switch Physarum Slime Mold colonies)

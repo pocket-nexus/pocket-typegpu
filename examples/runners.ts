@@ -1,5 +1,5 @@
 /**
- * Live interactive runners for all 26 ported Official TypeGPU Examples on PS3 (M2.4).
+ * Live interactive runners for all 30 ported Official TypeGPU Examples on PS3 (M2.5).
  */
 
 import {
@@ -404,12 +404,12 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     title: 'Boids 1000 Flocking (simulation/boids)',
     officialPath: 'simulation/boids',
     pipelineBadge: 'CELL 6xSPU + RSX',
-    description: '1000-boid O(N^2) WGSL @compute compiled to 6xSPU ELF + RSX instanced draw',
+    description: '1000-boid O(N^2) 6xSPU @compute flocking + RSX instanced draw',
     defaultScale: '1080p',
     usesSpu: true,
     getPipelineInfo: () => boidsRenderPipe.info,
     getStatusLine: () =>
-      `PRESET: ${boidPresets[boidPresetIdx]!.name} | PALETTE: ${boidPalettes[boidPalIdx]!.name} | 1000 BOIDS`,
+      `${boidPresets[boidPresetIdx]!.name} | ${boidPalettes[boidPalIdx]!.name} | 1000 BOIDS`,
     getControlsHint: '[X] Preset  [SQR] Palette  [TRI] Randomize',
     stepAndRender(inp) {
       if (inp.pressed.cross) boidPresetIdx = (boidPresetIdx + 1) % boidPresets.length;
@@ -2797,6 +2797,795 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // -------------------------------------------------------------------------
+  // 27. simulation/fluid-with-atomics — Live 6xSPU Hardware LL/SC Atomic Fluid
+  // -------------------------------------------------------------------------
+  const AF_GRID = 64;
+  const AF_CELLS = AF_GRID * AF_GRID;
+  const AF_PARTICLES = 1536;
+  const afRenderPipe = root.createRenderPipeline('fluid_atomics');
+  const afSplatPipe = root.createGuardedComputePipeline('fluid_atom_splat');
+  const afResolvePipe = root.createGuardedComputePipeline('fluid_atom_resolve');
+  const afAdvectPipe = root.createGuardedComputePipeline('fluid_atom_advect');
+
+  const afPartA = root.createBuffer(AF_PARTICLES * 16, undefined, 'f32');
+  const afPartB = root.createBuffer(AF_PARTICLES * 16, undefined, 'f32');
+  const afAtomicGrid = root.createBuffer((AF_CELLS * 3 + 4) * 4, undefined, 'u32');
+  const afGridA = root.createBuffer(AF_CELLS * 16, undefined, 'f32');
+  const afGridB = root.createBuffer(AF_CELLS * 16, undefined, 'f32');
+  const afTex = root.createTexture({ size: [AF_GRID, AF_GRID], linear: true, repeat: false });
+
+  const afParamBuf = new ArrayBuffer(12 * 4);
+  const afParamU32 = new Uint32Array(afParamBuf);
+  const afParamF32 = new Float32Array(afParamBuf);
+  const afFpU = root.createUniform({
+    aspect: ASPECT,
+    palette: 0.0,
+    time: 0.0,
+    stirX: 0.5,
+    stirY: 0.5,
+    pad0: 0.0,
+    pad1: 0.0,
+    pad2: 0.0,
+  });
+
+  const afZeroCounters = new Uint32Array([0, 0]);
+  const afPalNames = ['AQUA FLIP', 'MAGMA FLIP', 'AURORA FLIP'] as const;
+  let afPalette = 0;
+  let afTime = 0;
+  let afPartPing = false;
+  let afGridPing = false;
+  let afStirX = 0.5;
+  let afStirY = 0.5;
+  let afSplash = 0;
+  let afPrewarmed = false;
+  let afFrameCount = 0;
+  let afLastAtomCount = AF_PARTICLES;
+  let afLastMaxSpd = 0;
+
+  const initAtomicFluid = () => {
+    const pData = new Float32Array(AF_PARTICLES * 4);
+    let seed = 9001;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+    for (let i = 0; i < AF_PARTICLES; i++) {
+      // Seed three colorful swirling droplets across the tank
+      const cluster = i % 3;
+      const cx = cluster === 0 ? 0.30 : cluster === 1 ? 0.70 : 0.50;
+      const cy = cluster === 0 ? 0.42 : cluster === 1 ? 0.58 : 0.30;
+      const ang = rnd() * Math.PI * 2.0;
+      const rad = Math.sqrt(rnd()) * 0.22;
+      pData[i * 4 + 0] = Math.max(0.04, Math.min(0.96, cx + Math.cos(ang) * rad));
+      pData[i * 4 + 1] = Math.max(0.04, Math.min(0.96, cy + Math.sin(ang) * rad));
+      pData[i * 4 + 2] = -Math.sin(ang) * 0.65 + (cluster === 0 ? 0.35 : -0.35);
+      pData[i * 4 + 3] = Math.cos(ang) * 0.65 + 0.15;
+    }
+    afPartA.write(pData);
+    afPartB.write(pData);
+    afAtomicGrid.write(new Uint32Array(AF_CELLS * 3 + 4));
+    afGridA.write(new Float32Array(AF_CELLS * 4));
+    afGridB.write(new Float32Array(AF_CELLS * 4));
+    // Initialize grid velocity channels to 0.5 (neutral zero velocity in [0,1] packed format)
+    const neutralGrid = new Float32Array(AF_CELLS * 4);
+    for (let i = 0; i < AF_CELLS; i++) {
+      neutralGrid[i * 4 + 0] = 0.5;
+      neutralGrid[i * 4 + 1] = 0.5;
+    }
+    afGridA.write(neutralGrid);
+    afGridB.write(neutralGrid);
+    afPartPing = false;
+    afGridPing = false;
+  };
+  initAtomicFluid();
+
+  const stepAtomicFluidOnce = (
+    dt: number,
+    gravX: number,
+    gravY: number,
+    stirActive: number,
+    splash: number,
+    verifyAtomics: boolean,
+  ) => {
+    afParamU32[0] = AF_GRID;
+    afParamU32[1] = AF_PARTICLES;
+    afParamU32[2] = splash;
+    afParamU32[3] = afPalette;
+    afParamF32[4] = dt;
+    afParamF32[5] = afTime;
+    afParamF32[6] = gravX;
+    afParamF32[7] = gravY;
+    afParamF32[8] = afStirX;
+    afParamF32[9] = afStirY;
+    afParamF32[10] = stirActive;
+    afParamF32[11] = 0.0;
+
+    const pSrc = afPartPing ? afPartB : afPartA;
+    const pDst = afPartPing ? afPartA : afPartB;
+    const gSrc = afGridPing ? afGridB : afGridA;
+    const gDst = afGridPing ? afGridA : afGridB;
+
+    if (verifyAtomics) {
+      afAtomicGrid.write(afZeroCounters, 12288 * 4);
+    }
+
+    // Pass 1: Concurrent 6xSPU LL/SC atomicAdd + atomicMax particle-to-grid splat
+    afSplatPipe.dispatchWorkgroups(AF_PARTICLES / 64, 1, 1, {
+      buffers: [pSrc, afAtomicGrid],
+      params: afParamF32,
+      totalX: AF_PARTICLES,
+    });
+
+    if (verifyAtomics) {
+      const cnt = afAtomicGrid.readUint32(12288 * 4, 8);
+      afLastAtomCount = cnt[0] ?? 0;
+      afLastMaxSpd = (cnt[1] ?? 0) * 0.001;
+    }
+
+    // Pass 2: Atomic exchange + clear + diffusion into vec4f grid
+    afResolvePipe.dispatchWorkgroups(AF_GRID / 8, AF_GRID / 8, 1, {
+      buffers: [afAtomicGrid, gSrc, gDst],
+      params: afParamF32,
+      totalX: AF_GRID,
+      totalY: AF_GRID,
+    });
+    afGridPing = !afGridPing;
+
+    // Pass 3: Grid-to-particle advection + pressure gradient
+    afAdvectPipe.dispatchWorkgroups(AF_PARTICLES / 64, 1, 1, {
+      buffers: [pSrc, pDst, gDst],
+      params: afParamF32,
+      totalX: AF_PARTICLES,
+    });
+    afPartPing = !afPartPing;
+  };
+
+  const fluidAtomicsExample: RunningExample = {
+    id: 'fluid-with-atomics',
+    shortName: '27 AtomFluid',
+    title: 'Atomic FLIP Fluid (fluid-with-atomics)',
+    officialPath: 'simulation/fluid-with-atomics',
+    pipelineBadge: '6xSPU LL/SC ATOMIC',
+    description: '6xSPU LL/SC atomicAdd/Max 1536-particle FLIP fluid + RSX glow',
+    defaultScale: '1080p',
+    usesSpu: true,
+    getPipelineInfo: () => afRenderPipe.info,
+    getStatusLine: () =>
+      `LL/SC ${afLastAtomCount} | MAX ${afLastMaxSpd.toFixed(1)} | ${afPalNames[afPalette]!}`,
+    getControlsHint: '[L-Stick] Stir & Gravity  [X] Splash Burst  [SQR] Palette',
+    stepAndRender(inp) {
+      if (!afPrewarmed) {
+        afPrewarmed = true;
+        for (let k = 0; k < 20; k++) {
+          afTime += 0.025;
+          stepAtomicFluidOnce(0.025, 0.0, -0.35, 0.0, k === 10 ? 1 : 0, k === 19);
+        }
+      }
+
+      const dt = Math.min(inp.dt, 0.032);
+      afTime = (afTime + dt) % 1000;
+      if (inp.pressed.cross) afSplash = 1;
+      if (inp.pressed.square) afPalette = (afPalette + 1) % 3;
+
+      const stirActive = inp.lx !== 0 || inp.ly !== 0 ? 1.0 : 0.0;
+      if (stirActive > 0.5) {
+        afStirX = Math.max(0.06, Math.min(0.94, afStirX + inp.lx * dt * 0.65));
+        afStirY = Math.max(0.06, Math.min(0.94, afStirY - inp.ly * dt * 0.65));
+      }
+      const gravX = inp.lx * 1.4;
+      const gravY = -0.22 - inp.ly * 1.4;
+
+      afFrameCount++;
+      stepAtomicFluidOnce(dt, gravX, gravY, stirActive, afSplash, (afFrameCount % 20) === 0);
+      afSplash = 0;
+
+      const activeGrid = afGridPing ? afGridB : afGridA;
+      activeGrid.uploadToTexture(afTex, 'vec4f-rgba', AF_GRID, AF_GRID);
+      afFpU.patch({ aspect: ASPECT, palette: afPalette, time: afTime, stirX: afStirX, stirY: afStirY });
+
+      root.beginFrame([0.02, 0.04, 0.09, 1.0]);
+      afRenderPipe
+        .withUniforms({ fp: afFpU })
+        .withTexture(afTex, 0)
+        .draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 28. algorithms/sort — Live 6xSPU Parallel Atomic Counting-Radix Sort
+  // -------------------------------------------------------------------------
+  const SORT_N = 512;
+  const SORT_BUCKETS = 256;
+  const sortRenderPipe = root.createRenderPipeline('sort');
+  const sortHistPipe = root.createGuardedComputePipeline('sort_histogram');
+  const sortPrefixPipe = root.createGuardedComputePipeline('sort_prefix');
+  const sortScatterPipe = root.createGuardedComputePipeline('sort_scatter');
+
+  const sortKeysIn = root.createBuffer(SORT_N * 4, undefined, 'u32');
+  const sortHistAtomic = root.createBuffer(SORT_BUCKETS * 4, undefined, 'u32');
+  const sortOffsetsAtomic = root.createBuffer(SORT_BUCKETS * 4, undefined, 'u32');
+  const sortKeysOut = root.createBuffer(SORT_N * 4, undefined, 'u32');
+  const sortTex = root.createTexture({ size: [SORT_N, 2], linear: false, repeat: false });
+
+  const sortParamsU32 = new Uint32Array([SORT_N, SORT_BUCKETS, 0, 0]);
+  const sortFpU = root.createUniform({ aspect: ASPECT, progress: 1.0, verifiedOk: 1.0, time: 0.0 });
+  const sortTexRgba = new Uint8Array(SORT_N * 2 * 4);
+  const sortHostIn = new Uint32Array(SORT_N);
+
+  let sortSeed = 7777;
+  let sortVerified = true;
+  let sortAnimMode = true;
+  let sortProgress = 1.0;
+  let sortTime = 0;
+  let sortLastMs = 0.0;
+
+  const runSortAndVerify = (animateSweep: boolean) => {
+    // Generate deterministic shuffled keys across [0..255]
+    let inSum = 0;
+    let inXor = 0;
+    for (let i = 0; i < SORT_N; i++) {
+      sortSeed = (sortSeed * 1664525 + 1013904223) >>> 0;
+      const v = (sortSeed >>> 24) & 0xff;
+      sortHostIn[i] = v;
+      inSum += v;
+      inXor ^= v;
+    }
+    sortKeysIn.write(sortHostIn);
+    sortHistAtomic.write(new Uint32Array(SORT_BUCKETS));
+
+    const t0 = root.nowMs();
+    // Pass 1: 6xSPU concurrent LL/SC atomicAdd histogram
+    sortHistPipe.dispatchWorkgroups(SORT_N / 64, 1, 1, {
+      buffers: [sortKeysIn, sortHistAtomic],
+      params: sortParamsU32,
+      totalX: SORT_N,
+    });
+    // Pass 2: Local Store workgroupVar + workgroupBarrier Hillis-Steele exclusive prefix sum
+    sortPrefixPipe.dispatchWorkgroups(1, 1, 1, {
+      buffers: [sortHistAtomic, sortOffsetsAtomic],
+      params: sortParamsU32,
+      totalX: SORT_BUCKETS,
+    });
+    // Pass 3: 6xSPU concurrent LL/SC atomicAdd slot reservation + atomicStore scatter
+    sortScatterPipe.dispatchWorkgroups(SORT_N / 64, 1, 1, {
+      buffers: [sortKeysIn, sortOffsetsAtomic, sortKeysOut],
+      params: sortParamsU32,
+      totalX: SORT_N,
+    });
+    sortLastMs = Math.max(0.01, root.nowMs() - t0);
+
+    // Read back sorted buffer via buffer.read() and verify EVERY adjacent pair + multiset checksum!
+    const outKeys = sortKeysOut.readUint32();
+    let ok = outKeys.length >= SORT_N;
+    let outSum = 0;
+    let outXor = 0;
+    for (let i = 0; i < SORT_N; i++) {
+      const v = outKeys[i] ?? 0;
+      outSum += v;
+      outXor ^= v;
+      if (i > 0 && v < (outKeys[i - 1] ?? 0)) {
+        ok = false;
+      }
+    }
+    if (outSum !== inSum || outXor !== inXor) ok = false;
+    sortVerified = ok;
+
+    // Pack Row 0 = unsorted input, Row 1 = 6xSPU sorted output into 512x2 texture
+    for (let i = 0; i < SORT_N; i++) {
+      const raw = sortHostIn[i]! & 0xff;
+      const o0 = i * 4;
+      sortTexRgba[o0 + 0] = raw;
+      sortTexRgba[o0 + 1] = raw;
+      sortTexRgba[o0 + 2] = raw;
+      sortTexRgba[o0 + 3] = 255;
+
+      const sr = (outKeys[i] ?? 0) & 0xff;
+      const o1 = (SORT_N + i) * 4;
+      sortTexRgba[o1 + 0] = sr;
+      sortTexRgba[o1 + 1] = sr;
+      sortTexRgba[o1 + 2] = sr;
+      sortTexRgba[o1 + 3] = 255;
+    }
+    sortTex.uploadRgba?.(sortTexRgba);
+    sortProgress = animateSweep ? 0.0 : 1.0;
+  };
+
+  // Initial sort + verify immediately (start at fully sorted view so screenshot shows verified sorted bars!)
+  runSortAndVerify(false);
+
+  const sortExample: RunningExample = {
+    id: 'sort',
+    shortName: '28 Sort',
+    title: 'Atomic Parallel Sort (algorithms/sort)',
+    officialPath: 'algorithms/sort',
+    pipelineBadge: '6xSPU ATOMIC SORT',
+    description: '6xSPU LL/SC atomic histogram + LS scan + buffer.read() verify',
+    defaultScale: '1080p',
+    usesSpu: true,
+    getPipelineInfo: () => sortRenderPipe.info,
+    getStatusLine: () =>
+      `${sortVerified ? 'SORTED OK' : 'VERIFY FAIL'} (${SORT_N}) | ${sortAnimMode ? 'ANIM' : 'BENCH'}`,
+    getControlsHint: '[X] Shuffle & Verify  [SQR] Anim / Instant Bench',
+    stepAndRender(inp) {
+      sortTime = (sortTime + inp.dt) % 1000;
+      if (inp.pressed.cross) {
+        sortSeed = (sortSeed + 7919) >>> 0;
+        runSortAndVerify(sortAnimMode);
+      }
+      if (inp.pressed.square) {
+        sortAnimMode = !sortAnimMode;
+        if (!sortAnimMode) sortProgress = 1.0;
+      }
+
+      if (sortAnimMode && sortProgress < 1.0) {
+        sortProgress = Math.min(1.0, sortProgress + inp.dt * 0.85);
+      }
+
+      // Live 6xSPU sort benchmark pass each frame so 6xSPU telemetry stays live
+      sortHistPipe.dispatchWorkgroups(SORT_N / 64, 1, 1, {
+        buffers: [sortKeysIn, sortHistAtomic],
+        params: sortParamsU32,
+        totalX: SORT_N,
+      });
+      sortPrefixPipe.dispatchWorkgroups(1, 1, 1, {
+        buffers: [sortHistAtomic, sortOffsetsAtomic],
+        params: sortParamsU32,
+        totalX: SORT_BUCKETS,
+      });
+      sortScatterPipe.dispatchWorkgroups(SORT_N / 64, 1, 1, {
+        buffers: [sortKeysIn, sortOffsetsAtomic, sortKeysOut],
+        params: sortParamsU32,
+        totalX: SORT_N,
+      });
+      void sortLastMs;
+
+      sortFpU.patch({
+        aspect: ASPECT,
+        progress: sortProgress,
+        verifiedOk: sortVerified ? 1.0 : 0.0,
+        time: sortTime,
+      });
+
+      root.beginFrame([0.025, 0.038, 0.075, 1.0]);
+      sortRenderPipe
+        .withUniforms({ fp: sortFpU })
+        .withTexture(sortTex, 0)
+        .draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 29. simulation/slime-mold-3d — Live 6xSPU 32x32x32 Volume -> RSX 3D Texture
+  // -------------------------------------------------------------------------
+  const S3D_VOL = 32;
+  const S3D_VOXELS = S3D_VOL * S3D_VOL * S3D_VOL;
+  const S3D_AGENTS = 1536;
+  const s3dRenderPipe = root.createRenderPipeline('slime_3d');
+  const s3dAgentsPipe = root.createGuardedComputePipeline('slime3d_agents');
+  const s3dDiffusePipe = root.createGuardedComputePipeline('slime3d_diffuse');
+
+  const s3dAgentsA = root.createBuffer(S3D_AGENTS * 32, undefined, 'f32');
+  const s3dAgentsB = root.createBuffer(S3D_AGENTS * 32, undefined, 'f32');
+  const s3dVolA = root.createBuffer(S3D_VOXELS * 4, undefined, 'f32');
+  const s3dVolB = root.createBuffer(S3D_VOXELS * 4, undefined, 'f32');
+  const s3dDepositAtomic = root.createBuffer(S3D_VOXELS * 4, undefined, 'u32');
+  const s3dTex3D = root.createTexture3D(
+    S3D_VOL,
+    S3D_VOL,
+    S3D_VOL,
+    new Uint8Array(S3D_VOXELS * 4),
+    { linear: true, repeat: false },
+  );
+
+  const s3dParamBuf = new ArrayBuffer(12 * 4);
+  const s3dParamU32 = new Uint32Array(s3dParamBuf);
+  const s3dParamF32 = new Float32Array(s3dParamBuf);
+  const s3dFpU = root.createUniform({
+    camPos: d.vec3f(0, 0, 1.6),
+    aspect: ASPECT,
+    camRight: d.vec3f(1, 0, 0),
+    densityGain: 1.5,
+    camUp: d.vec3f(0, 1, 0),
+    palette: 0.0,
+    camFwd: d.vec3f(0, 0, -1),
+    time: 0.0,
+  });
+
+  const s3dPresets = [
+    { name: 'BIO TENDRILS', speed: 7.5, sAng: 0.62, sDist: 3.4, turn: 8.5, evap: 0.935, dep: 0.55, diff: 0.34, mode: 'f32-volume' as const, pal: 0.0 },
+    { name: 'PLASMA WEB',   speed: 9.0, sAng: 0.78, sDist: 4.2, turn: 10.5, evap: 0.925, dep: 0.62, diff: 0.28, mode: 'f32-plasma' as const, pal: 1.0 },
+    { name: 'CORAL CORE',   speed: 5.8, sAng: 0.45, sDist: 2.6, turn: 12.0, evap: 0.950, dep: 0.48, diff: 0.40, mode: 'f32-volume' as const, pal: 0.0 },
+  ];
+  let s3dPresetIdx = 0;
+  let s3dAgentPing = false;
+  let s3dVolPing = false;
+  let s3dSeed = 101;
+  let s3dYaw = 0.65;
+  let s3dPitch = 0.38;
+  let s3dTime = 0;
+  let s3dPrewarmed = false;
+
+  const seedSlime3D = () => {
+    const aData = new Float32Array(S3D_AGENTS * 8);
+    let sd = (s3dSeed * 2654435761) >>> 0;
+    const rnd = () => {
+      sd = (sd * 1664525 + 1013904223) >>> 0;
+      return sd / 0xffffffff;
+    };
+    const half = S3D_VOL * 0.5;
+    for (let i = 0; i < S3D_AGENTS; i++) {
+      // Uniform point on sphere shell heading inward so tendrils immediately weave a glowing 3D core
+      const u1 = rnd() * 2.0 - 1.0;
+      const phi = rnd() * Math.PI * 2.0;
+      const s = Math.sqrt(Math.max(0.0, 1.0 - u1 * u1));
+      const nx = s * Math.cos(phi);
+      const ny = u1;
+      const nz = s * Math.sin(phi);
+      const r = 4.0 + rnd() * 7.5;
+      aData[i * 8 + 0] = half + nx * r;
+      aData[i * 8 + 1] = half + ny * r;
+      aData[i * 8 + 2] = half + nz * r;
+      aData[i * 8 + 3] = 0.0;
+      aData[i * 8 + 4] = -nx;
+      aData[i * 8 + 5] = -ny;
+      aData[i * 8 + 6] = -nz;
+      aData[i * 8 + 7] = 0.0;
+    }
+    s3dAgentsA.write(aData);
+    s3dAgentsB.write(aData);
+    s3dVolA.write(new Float32Array(S3D_VOXELS));
+    s3dVolB.write(new Float32Array(S3D_VOXELS));
+    s3dDepositAtomic.write(new Uint32Array(S3D_VOXELS));
+    s3dAgentPing = false;
+    s3dVolPing = false;
+  };
+  seedSlime3D();
+
+  const stepSlime3DOnce = (dt: number) => {
+    const pr = s3dPresets[s3dPresetIdx]!;
+    s3dSeed = (s3dSeed + 1) >>> 0;
+    s3dParamU32[0] = S3D_VOL;
+    s3dParamU32[1] = S3D_AGENTS;
+    s3dParamU32[2] = s3dSeed;
+    s3dParamU32[3] = 0;
+    s3dParamF32[4] = dt;
+    s3dParamF32[5] = pr.speed;
+    s3dParamF32[6] = pr.sAng;
+    s3dParamF32[7] = pr.sDist;
+    s3dParamF32[8] = pr.turn;
+    s3dParamF32[9] = pr.evap;
+    s3dParamF32[10] = pr.dep;
+    s3dParamF32[11] = pr.diff;
+
+    const aSrc = s3dAgentPing ? s3dAgentsB : s3dAgentsA;
+    const aDst = s3dAgentPing ? s3dAgentsA : s3dAgentsB;
+    const vSrc = s3dVolPing ? s3dVolB : s3dVolA;
+    const vDst = s3dVolPing ? s3dVolA : s3dVolB;
+
+    // Pass 1: 6xSPU 3D sensing agents + atomicAdd 3D voxel pheromone deposit
+    s3dAgentsPipe.dispatchWorkgroups(S3D_AGENTS / 64, 1, 1, {
+      buffers: [aSrc, aDst, vSrc, s3dDepositAtomic],
+      params: s3dParamF32,
+      totalX: S3D_AGENTS,
+    });
+    s3dAgentPing = !s3dAgentPing;
+
+    // Pass 2: 6xSPU 3D 6-neighbor diffusion + atomicExchange deposit drain
+    s3dDiffusePipe.dispatchWorkgroups(S3D_VOL / 8, S3D_VOL / 8, S3D_VOL / 4, {
+      buffers: [vSrc, vDst, s3dDepositAtomic],
+      params: s3dParamF32,
+      totalX: S3D_VOL,
+      totalY: S3D_VOL,
+      totalZ: S3D_VOL,
+    });
+    s3dVolPing = !s3dVolPing;
+  };
+
+  const slime3dExample: RunningExample = {
+    id: 'slime-mold-3d',
+    shortName: '29 Slime3D',
+    title: '3D Slime Mold (simulation/slime-mold-3d)',
+    officialPath: 'simulation/slime-mold-3d',
+    pipelineBadge: '6xSPU -> RSX 3D VOL',
+    description: '6xSPU 3D agents -> Morton-3D RSX 32^3 volume raymarching',
+    defaultScale: '720p',
+    usesSpu: true,
+    getPipelineInfo: () => s3dRenderPipe.info,
+    getStatusLine: () =>
+      `32^3 VOL | ${S3D_AGENTS} AGENTS | ${s3dPresets[s3dPresetIdx]!.name}`,
+    getControlsHint: '[L-Stick] Orbit 3D  [X] Species  [SQR] Re-Seed Sphere',
+    stepAndRender(inp) {
+      if (!s3dPrewarmed) {
+        s3dPrewarmed = true;
+        for (let k = 0; k < 28; k++) {
+          stepSlime3DOnce(0.045);
+        }
+      }
+
+      const dt = Math.min(inp.dt, 0.04);
+      s3dTime = (s3dTime + dt) % 1000;
+      if (inp.pressed.cross) s3dPresetIdx = (s3dPresetIdx + 1) % s3dPresets.length;
+      if (inp.pressed.square) {
+        s3dSeed = (s3dSeed + 313) >>> 0;
+        seedSlime3D();
+        for (let k = 0; k < 18; k++) stepSlime3DOnce(0.045);
+      }
+
+      stepSlime3DOnce(0.04);
+
+      const pr = s3dPresets[s3dPresetIdx]!;
+      const activeVol = s3dVolPing ? s3dVolB : s3dVolA;
+      // Direct C Morton-3D swizzle upload from 6xSPU main RAM straight into RSX 3D VRAM!
+      activeVol.uploadToTexture3D(s3dTex3D, S3D_VOL, S3D_VOL, S3D_VOL, pr.mode);
+
+      s3dYaw += (inp.lx !== 0 ? inp.lx * 1.9 : 0.34) * dt;
+      s3dPitch = Math.max(-1.05, Math.min(1.05, s3dPitch - inp.ly * 1.4 * dt));
+
+      const dist = 1.62;
+      const cx = Math.cos(s3dPitch) * Math.sin(s3dYaw) * dist;
+      const cy = Math.sin(s3dPitch) * dist;
+      const cz = Math.cos(s3dPitch) * Math.cos(s3dYaw) * dist;
+
+      // Build camera orthonormal basis looking at origin (0,0,0)
+      const fl = Math.hypot(cx, cy, cz) || 1.0;
+      const fx = -cx / fl, fy = -cy / fl, fz = -cz / fl;
+      let rx = -fz, ry = 0, rz = fx;
+      const rl = Math.hypot(rx, ry, rz) || 1.0;
+      rx /= rl; rz /= rl;
+      const ux = ry * fz - rz * fy;
+      const uy = rz * fx - rx * fz;
+      const uz = rx * fy - ry * fx;
+
+      s3dFpU.patch({
+        camPos: d.vec3f(cx, cy, cz),
+        aspect: ASPECT,
+        camRight: d.vec3f(rx, ry, rz),
+        densityGain: 1.65,
+        camUp: d.vec3f(ux, uy, uz),
+        palette: pr.pal,
+        camFwd: d.vec3f(fx, fy, fz),
+        time: s3dTime,
+      });
+
+      root.beginFrame([0.015, 0.024, 0.055, 1.0]);
+      s3dRenderPipe
+        .withUniforms({ fp: s3dFpU })
+        .withTexture(s3dTex3D, 0)
+        .draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 30. simple/mesh-skinning — 3D Skeletal Mesh Skinning on RSX NV40 VP2.0
+  // -------------------------------------------------------------------------
+  const skinPipe = root.createRenderPipeline('mesh_skinning', {
+    depthTest: true,
+    depthWrite: true,
+    depthCompare: 'less',
+    cullMode: 'back',
+  });
+  const skinFloorPipe = root.createRenderPipeline('mesh_skinning', {
+    depthTest: true,
+    depthWrite: true,
+    depthCompare: 'less',
+    cullMode: 'none',
+  });
+
+  // Build articulated 3D ribbed pillar mesh with 4 smooth skeletal bones along Y in [0, 3.0]
+  const buildSkinnedPillar = (rings: number, segs: number, height: number) => {
+    const vertCount = rings * segs + 2; // +2 for bottom & top cap centers
+    const verts = new Float32Array(vertCount * 14); // pos3, norm3, joints4, weights4 = 14 floats (56B)
+    const setV = (
+      idx: number,
+      px: number, py: number, pz: number,
+      nx: number, ny: number, nz: number,
+      w0: number, w1: number, w2: number, w3: number,
+    ) => {
+      const o = idx * 14;
+      verts[o + 0] = px; verts[o + 1] = py; verts[o + 2] = pz;
+      verts[o + 3] = nx; verts[o + 4] = ny; verts[o + 5] = nz;
+      verts[o + 6] = 0;  verts[o + 7] = 1;  verts[o + 8] = 2;  verts[o + 9] = 3;
+      verts[o + 10] = w0; verts[o + 11] = w1; verts[o + 12] = w2; verts[o + 13] = w3;
+    };
+
+    const boneWeightsAt = (t: number): [number, number, number, number] => {
+      // Smooth overlapping Gaussian weights across 4 joints positioned at t = 0, 1/3, 2/3, 1
+      const c = [0.0, 0.3333, 0.6667, 1.0];
+      const raw = c.map((ci) => Math.exp(-Math.pow((t - ci) / 0.28, 2.0)));
+      const sum = raw[0]! + raw[1]! + raw[2]! + raw[3]!;
+      return [raw[0]! / sum, raw[1]! / sum, raw[2]! / sum, raw[3]! / sum];
+    };
+
+    for (let r = 0; r < rings; r++) {
+      const t = r / (rings - 1);
+      const y = t * height;
+      // Sculpted organic profile: wider base, gentle taper, subtle articulation ribs
+      const radius = (0.42 - 0.14 * t) * (1.0 + 0.08 * Math.sin(t * Math.PI * 12.0));
+      const [w0, w1, w2, w3] = boneWeightsAt(t);
+      for (let s = 0; s < segs; s++) {
+        const a = (s / segs) * Math.PI * 2.0;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        // Subtle 6-flute star bevel around circumference for dramatic specular highlights
+        const flute = 1.0 + 0.055 * Math.cos(a * 6.0);
+        const rad = radius * flute;
+        setV(r * segs + s, ca * rad, y, sa * rad, ca, 0.06, sa, w0, w1, w2, w3);
+      }
+    }
+    const botCenter = rings * segs;
+    const topCenter = botCenter + 1;
+    setV(botCenter, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0);
+    setV(topCenter, 0, height, 0, 0, 1, 0, 0, 0, 0, 1);
+
+    const sideTris = (rings - 1) * segs * 2;
+    const capTris = segs * 2;
+    const indices = new Uint16Array((sideTris + capTris) * 3);
+    let k = 0;
+    for (let r = 0; r < rings - 1; r++) {
+      for (let s = 0; s < segs; s++) {
+        const ns = (s + 1) % segs;
+        const a = r * segs + s;
+        const b = r * segs + ns;
+        const c = (r + 1) * segs + s;
+        const dd = (r + 1) * segs + ns;
+        indices[k++] = a; indices[k++] = c; indices[k++] = b;
+        indices[k++] = b; indices[k++] = c; indices[k++] = dd;
+      }
+    }
+    for (let s = 0; s < segs; s++) {
+      const ns = (s + 1) % segs;
+      indices[k++] = botCenter; indices[k++] = s; indices[k++] = ns;
+      const topBase = (rings - 1) * segs;
+      indices[k++] = topCenter; indices[k++] = topBase + ns; indices[k++] = topBase + s;
+    }
+    return { verts, indices };
+  };
+
+  const skinMesh = buildSkinnedPillar(40, 24, 3.0);
+  const skinVb = root.createVertexBuffer(skinMesh.verts);
+  const skinIb = root.createIndexBuffer(skinMesh.indices);
+
+  // Studio floor plane using identical 56B vertex layout (bound 100% to bone 0 = identity)
+  const floorHalf = 6.5;
+  const skinFloorVerts = new Float32Array([
+    -floorHalf, 0, -floorHalf,  0, 1, 0,  0, 1, 2, 3,  1, 0, 0, 0,
+     floorHalf, 0, -floorHalf,  0, 1, 0,  0, 1, 2, 3,  1, 0, 0, 0,
+     floorHalf, 0,  floorHalf,  0, 1, 0,  0, 1, 2, 3,  1, 0, 0, 0,
+    -floorHalf, 0,  floorHalf,  0, 1, 0,  0, 1, 2, 3,  1, 0, 0, 0,
+  ]);
+  const skinFloorVb = root.createVertexBuffer(skinFloorVerts);
+  const skinFloorIb = root.createIndexBuffer(new Uint16Array([0, 2, 1, 0, 3, 2]));
+
+  const skinLayout: VertexLayoutDescriptor = {
+    stride: 56,
+    attribs: [
+      { vreg: 0, comps: 3, type: 'f32', offset: 0 },
+      { vreg: 1, comps: 3, type: 'f32', offset: 12 },
+      { vreg: 2, comps: 4, type: 'f32', offset: 24 },
+      { vreg: 3, comps: 4, type: 'f32', offset: 40 },
+    ],
+  };
+
+  const skinProj = mat4Perspective((44 * Math.PI) / 180, ASPECT, 0.15, 45.0);
+  const skinIdMat = mat4Identity();
+  const skinVpU = root.createUniform({
+    viewProj: mat4Identity(),
+    bones: [skinIdMat, skinIdMat, skinIdMat, skinIdMat],
+  });
+  const skinFloorVpU = root.createUniform({
+    viewProj: mat4Identity(),
+    bones: [skinIdMat, skinIdMat, skinIdMat, skinIdMat],
+  });
+  const skinFpU = root.createUniform({
+    camPos: d.vec3f(0, 2.2, 5.2),
+    heatmapMode: 0.0,
+    lightDir: d.vec3f(0.45, 0.85, 0.42),
+    isFloor: 0.0,
+  });
+
+  const skinAnimNames = ['WAVE', 'TWIST', 'DANCE'] as const;
+  let skinAnimIdx = 0;
+  let skinHeatmap = false;
+  let skinYaw = 0.55;
+  let skinPitch = 0.34;
+  let skinTime = 0;
+
+  // Joint rest positions along Y: 0.0, 1.0, 2.0, 3.0 -> inverse bind matrices translate by -y_j
+  const invBindMats = [
+    mat4Translate(0, 0.0, 0),
+    mat4Translate(0, -1.0, 0),
+    mat4Translate(0, -2.0, 0),
+    mat4Translate(0, -3.0, 0),
+  ];
+
+  const computeSkinBones = (t: number, mode: number) => {
+    const world: ReturnType<typeof mat4Identity>[] = [];
+    for (let b = 0; b < 4; b++) {
+      let rx = 0, ry = 0, rz = 0;
+      if (mode === 0) {
+        // WAVE: sinuous S-curve sway
+        rz = Math.sin(t * 2.1 - b * 0.85) * (0.20 + b * 0.14);
+        rx = Math.cos(t * 1.5 - b * 0.65) * (0.12 + b * 0.08);
+      } else if (mode === 1) {
+        // TWIST: dramatic helical torsion + mild lean (official Twist_Demo!)
+        ry = Math.sin(t * 1.9) * (b * 0.72);
+        rz = Math.sin(t * 1.4 - b * 0.5) * 0.14;
+      } else {
+        // DANCE: energetic orbiting helical whip
+        rz = Math.sin(t * 2.8 - b * 1.0) * (0.28 + b * 0.12);
+        rx = Math.sin(t * 2.2 + b * 0.9) * (0.24 + b * 0.10);
+        ry = Math.cos(t * 1.8) * (b * 0.48);
+      }
+      const rot = mat4Mul(mat4Mul(mat4RotateY(ry), mat4RotateZ(rz)), mat4RotateX(rx));
+      const local = b === 0 ? rot : mat4Mul(mat4Translate(0, 1.0, 0), rot);
+      world.push(b === 0 ? local : mat4Mul(world[b - 1]!, local));
+    }
+    return world.map((wMat, b) => mat4Mul(wMat, invBindMats[b]!));
+  };
+
+  const meshSkinningExample: RunningExample = {
+    id: 'mesh-skinning',
+    shortName: '30 Skinning',
+    title: '3D Mesh Skinning (simple/mesh-skinning)',
+    officialPath: 'simple/mesh-skinning',
+    pipelineBadge: 'RSX VP2.0 SKINNING',
+    description: '4-bone mat4x4f LBS skeletal animation directly on RSX VP2.0',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => skinPipe.info,
+    getStatusLine: () =>
+      `4 BONES | ${skinAnimNames[skinAnimIdx]!}${skinHeatmap ? ' | HEATMAP' : ' | STUDIO'}`,
+    getControlsHint: '[L-Stick] Orbit 3D  [X] Wave/Twist/Dance  [SQR] Bone Heatmap',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.04);
+      skinTime = (skinTime + dt) % 1000;
+      if (inp.pressed.cross) skinAnimIdx = (skinAnimIdx + 1) % 3;
+      if (inp.pressed.square) skinHeatmap = !skinHeatmap;
+
+      skinYaw += (inp.lx !== 0 ? inp.lx * 1.9 : 0.28) * dt;
+      skinPitch = Math.max(0.08, Math.min(1.05, skinPitch - inp.ly * 1.3 * dt));
+
+      const camDist = 6.5;
+      const ex = Math.cos(skinPitch) * Math.sin(skinYaw) * camDist;
+      const ey = 2.05 + Math.sin(skinPitch) * camDist;
+      const ez = Math.cos(skinPitch) * Math.cos(skinYaw) * camDist;
+      const view = mat4LookAt([ex, ey, ez], [0, 1.92, 0], [0, 1, 0]);
+      const viewProj = mat4Mul(skinProj, view);
+
+      const bones = computeSkinBones(skinTime, skinAnimIdx);
+      skinVpU.patch({ viewProj, bones });
+      skinFloorVpU.patch({ viewProj });
+
+      root.beginFrame([0.04, 0.06, 0.11, 1.0]);
+
+      // 1. Studio floor grid
+      skinFpU.patch({ camPos: d.vec3f(ex, ey, ez), heatmapMode: 0.0, isFloor: 1.0 });
+      skinFloorPipe
+        .withUniforms({ vp: skinFloorVpU, fp: skinFpU })
+        .withVertexLayout(skinLayout, skinFloorVb)
+        .withIndexBuffer(skinFloorIb)
+        .drawIndexed(skinFloorIb.indexCount);
+
+      // 2. 4-bone LBS skinned articulated 3D mesh on RSX NV40 VP2.0
+      skinFpU.patch({
+        camPos: d.vec3f(ex, ey, ez),
+        heatmapMode: skinHeatmap ? 1.0 : 0.0,
+        isFloor: 0.0,
+      });
+      skinPipe
+        .withUniforms({ vp: skinVpU, fp: skinFpU })
+        .withVertexLayout(skinLayout, skinVb)
+        .withIndexBuffer(skinIb)
+        .drawIndexed(skinIb.indexCount);
+
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -2824,5 +3613,9 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     gravityExample,
     confettiExample,
     fluidExample,
+    fluidAtomicsExample,
+    sortExample,
+    slime3dExample,
+    meshSkinningExample,
   ];
 }

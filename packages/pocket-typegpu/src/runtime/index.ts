@@ -98,6 +98,14 @@ interface NativeTgpuBridge {
     h: number,
     mode: number,
   ): boolean;
+  uploadComputeBufferToTexture3D(
+    bufId: number,
+    texId: number,
+    w: number,
+    h: number,
+    d: number,
+    mode: number,
+  ): boolean;
   createVertexBuffer(dataOrBytes: ArrayBufferView | number): number;
   updateVertexBuffer(vbufId: number, offset: number, data: ArrayBufferView): boolean;
   createIndexBuffer(data: ArrayBufferView, is32Bit?: boolean): number;
@@ -236,6 +244,7 @@ export interface PocketTgpuUniform<T extends Record<string, unknown>> {
 
 export type BufferElementFormat = 'f32' | 'u32' | 'i32' | 'u8';
 export type ComputeTextureUploadMode = 'u32-gray' | 'f32-heatmap' | 'vec4f-rgba' | 'u32-rgba';
+export type ComputeTexture3DUploadMode = 'f32-volume' | 'f32-plasma' | 'vec4f-rgba' | 'u32-rgba' | 'u32-volume';
 
 export const TGPU_BUF_FLAG_READ = 1;
 export const TGPU_BUF_FLAG_WRITE = 2;
@@ -257,6 +266,13 @@ export interface PocketTgpuBuffer {
     mode?: ComputeTextureUploadMode,
     width?: number,
     height?: number,
+  ): boolean;
+  uploadToTexture3D(
+    tex: PocketTgpuTexture3D,
+    w?: number,
+    h?: number,
+    d?: number,
+    mode?: ComputeTexture3DUploadMode,
   ): boolean;
 }
 
@@ -373,6 +389,19 @@ function packMatrixColumns(
   }
 }
 
+function lookupUniformField(src: Record<string, unknown>, field: string): unknown {
+  if (field in src) return src[field];
+  // Support indexed array field paths such as "bones[0]" or "nested.arr[2]"
+  const bracketIdx = field.indexOf('[');
+  if (bracketIdx >= 0 && field.endsWith(']')) {
+    const base = field.slice(0, bracketIdx);
+    const idx = parseInt(field.slice(bracketIdx + 1, -1), 10);
+    const arr = base ? src[base] : src.value;
+    if (Array.isArray(arr) && idx >= 0 && idx < arr.length) return arr[idx];
+  }
+  return undefined;
+}
+
 export function packUniforms(
   out: Float32Array,
   fields: readonly UniformFieldMeta[],
@@ -383,9 +412,9 @@ export function packUniforms(
     const f = fields[i]!;
     let raw: unknown;
     if (f.field) {
-      raw = src[f.field];
+      raw = lookupUniformField(src, f.field);
       if (raw === undefined && f.uniform && typeof src[f.uniform] === 'object' && src[f.uniform] !== null) {
-        raw = (src[f.uniform] as Record<string, unknown>)[f.field];
+        raw = lookupUniformField(src[f.uniform] as Record<string, unknown>, f.field);
       }
     } else {
       raw = f.uniform && src[f.uniform] !== undefined ? src[f.uniform] : src.value;
@@ -824,6 +853,14 @@ export class PocketTgpuRoot {
       return 0;
     };
 
+    const mode3dToInt = (mode: ComputeTexture3DUploadMode): number => {
+      if (mode === 'f32-plasma') return 1;
+      if (mode === 'vec4f-rgba') return 2;
+      if (mode === 'u32-rgba') return 3;
+      if (mode === 'u32-volume') return 4;
+      return 0;
+    };
+
     return {
       id,
       byteSize,
@@ -863,6 +900,22 @@ export class PocketTgpuRoot {
           width ?? tex.width,
           height ?? tex.height,
           modeToInt(mode),
+        );
+      },
+      uploadToTexture3D(
+        tex: PocketTgpuTexture3D,
+        w?: number,
+        h?: number,
+        d?: number,
+        mode: ComputeTexture3DUploadMode = 'f32-volume',
+      ) {
+        return n.uploadComputeBufferToTexture3D(
+          id,
+          tex.id,
+          w ?? tex.width,
+          h ?? tex.height,
+          d ?? tex.depth,
+          mode3dToInt(mode),
         );
       },
     };

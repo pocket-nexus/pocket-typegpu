@@ -360,6 +360,7 @@ class SpuEmitter {
         if (e.callee === 'u32') return { kind: 'scalar', scalar: 'u32' };
         if (e.callee === 'i32') return { kind: 'scalar', scalar: 'i32' };
         if (e.callee === 'bool') return { kind: 'scalar', scalar: 'bool' };
+        if (e.callee === 'bitcast' && e.typeArgs?.[0]) return e.typeArgs[0];
         if (this.structs.has(e.callee)) return { kind: 'struct', name: e.callee };
         if (e.callee === 'distance' || e.callee === 'length' || e.callee === 'dot') {
           return { kind: 'scalar', scalar: 'f32' };
@@ -428,6 +429,7 @@ class SpuEmitter {
         return `s_${g.name}`;
       }
       if (g.addressSpace === 'workgroup') return `wg_${g.name}`;
+      if (g.addressSpace === 'private') return `tg_pv_${this.kernelName}_${g.name}`;
     }
     const cRen = this.constRename.get(name);
     if (cRen) return cRen;
@@ -633,6 +635,13 @@ class SpuEmitter {
     if (callee === 'u32') return `((uint32_t)(${args[0] ? this.emitExpr(args[0]) : '0u'}))`;
     if (callee === 'i32') return `((int32_t)(${args[0] ? this.emitExpr(args[0]) : '0'}))`;
     if (callee === 'bool') return `((int)(${args[0] ? this.emitExpr(args[0]) : '0'} != 0))`;
+    if (callee === 'bitcast') {
+      const dst = typeArgs?.[0]?.kind === 'scalar' ? typeArgs[0].scalar : 'u32';
+      const srcExpr = args[0] ? this.emitExpr(args[0]) : '0u';
+      if (dst === 'f32') return `tg_bitcast_u32_to_f32((uint32_t)(${srcExpr}))`;
+      if (dst === 'i32') return `((int32_t)tg_bitcast_f32_to_u32((float)(${srcExpr})))`;
+      return `tg_bitcast_f32_to_u32((float)(${srcExpr}))`;
+    }
 
     if (callee === 'vec2f' || callee === 'vec3f' || callee === 'vec4f') {
       return this.emitVecCtor(Number(callee[3]) as 2 | 3 | 4, 'f32', args);
@@ -1224,6 +1233,19 @@ class SpuEmitter {
       lines.push(`static const ${cType(t)} ${ren} = ${this.emitExpr(c.init)};`);
     }
     if (this.consts.size > 0) lines.push('');
+
+    // Global private vars (prefixed to avoid collisions across kernels)
+    for (const g of this.globals.values()) {
+      if (g.addressSpace !== 'private') continue;
+      const pvName = `tg_pv_${this.kernelName}_${g.name}`;
+      if (g.type.kind === 'array' && g.type.length !== null) {
+        lines.push(`static ${cType(g.type.elem)} ${pvName}[${g.type.length}];`);
+      } else if (g.init) {
+        lines.push(`static ${cType(g.type)} ${pvName} = ${this.emitExpr(g.init)};`);
+      } else {
+        lines.push(`static ${cType(g.type)} ${pvName};`);
+      }
+    }
 
     // Collect uniform, storage, and workgroup bindings
     const uniformParams: string[] = [];

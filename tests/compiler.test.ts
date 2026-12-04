@@ -17,8 +17,8 @@ import { EXAMPLE_CATALOG } from '../examples/catalog.ts';
 const ROOT = resolve(import.meta.dir, '..');
 
 describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compiler', () => {
-  test('transpiles and compiles all 26 official TypeGPU examples cleanly', () => {
-    expect(EXAMPLE_CATALOG.length).toBe(26);
+  test('transpiles and compiles all 30 official TypeGPU examples cleanly', () => {
+    expect(EXAMPLE_CATALOG.length).toBe(30);
 
     for (const ex of EXAMPLE_CATALOG) {
       for (const rp of ex.renderPipelines) {
@@ -800,6 +800,47 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
       expect(outF32[1]).toBeCloseTo(-3.25, 5);
       const outBytes = c.readBytes();
       expect(outBytes.byteLength).toBe(16);
+    } finally {
+      globalThis.__tgpu = prevBridge;
+    }
+  });
+
+  test('M2.5 packs array<mat4x4f, 4> skinning bone uniforms and bridges buffer.uploadToTexture3D()', () => {
+    const meshSrc = readFileSync(join(ROOT, 'examples/shaders/mesh-skinning.tgpu.ts'), 'utf8');
+    const stages = transpileTgslToWgsl(meshSrc);
+    const vp = compileWgslToNv40(parseWgsl(stages.vertexWgsl!), 'vertex');
+    expect(vp.uniformSlotsUsed).toBe(20);
+    expect(vp.uniforms.some((u) => u.field === 'bones[0]' && u.slot === 4)).toBe(true);
+    expect(vp.uniforms.some((u) => u.field === 'bones[3]' && u.slot === 16)).toBe(true);
+
+    const out = new Float32Array(20 * 4);
+    const id = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const bone3 = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 3, 4, 5, 1]);
+    packUniforms(out, vp.uniforms, { viewProj: id, bones: [id, id, id, bone3] });
+    expect(out[0]).toBe(1);
+    expect(out[16 * 4 + 0]).toBe(2);
+    expect(out[19 * 4 + 0]).toBe(3);
+    expect(out[19 * 4 + 1]).toBe(4);
+    expect(out[19 * 4 + 2]).toBe(5);
+
+    const prevBridge = globalThis.__tgpu;
+    let uploadCall: { bufId: number; texId: number; w: number; h: number; d: number; mode: number } | null = null;
+    globalThis.__tgpu = {
+      createBuffer: () => 7,
+      writeBuffer: () => true,
+      createTexture3D: () => 9,
+      uploadComputeBufferToTexture3D(bufId: number, texId: number, w: number, h: number, d: number, mode: number) {
+        uploadCall = { bufId, texId, w, h, d, mode };
+        return true;
+      },
+    } as unknown as typeof globalThis.__tgpu;
+
+    try {
+      const root = new PocketTgpuRoot(() => new Uint8Array(0));
+      const volBuf = root.createBuffer(32 * 32 * 32 * 4, undefined, 'f32');
+      const tex3d = root.createTexture3D(32, 32, 32, new Uint8Array(32 * 32 * 32 * 4), { linear: true });
+      expect(volBuf.uploadToTexture3D(tex3d, 32, 32, 32, 'f32-plasma')).toBe(true);
+      expect(uploadCall).toEqual({ bufId: 7, texId: 9, w: 32, h: 32, d: 32, mode: 1 });
     } finally {
       globalThis.__tgpu = prevBridge;
     }

@@ -1033,6 +1033,142 @@ bool tgpu_rsx_upload_texture_3d(tgpu_rsx *e, uint32_t tex_id,
   return true;
 }
 
+static inline u32 volume_density_argb(float v, uint32_t palette) {
+  if (v <= 0.002f) return 0u;
+  float t = v;
+  if (t > 1.0f) t = 1.0f;
+  float r, g, b;
+  if (palette == 1u) {
+    /* Bioluminescent plasma: deep violet -> neon magenta -> warm gold */
+    if (t < 0.45f) {
+      float u = t / 0.45f;
+      r = 0.25f + 0.65f * u;
+      g = 0.06f + 0.16f * u;
+      b = 0.60f + 0.35f * u;
+    } else {
+      float u = (t - 0.45f) / 0.55f;
+      r = 0.90f + 0.10f * u;
+      g = 0.22f + 0.68f * u;
+      b = 0.95f - 0.55f * u;
+    }
+  } else {
+    /* Bioluminescent physarum: deep teal -> electric cyan -> emerald -> luminous gold */
+    if (t < 0.40f) {
+      float u = t / 0.40f;
+      r = 0.02f + 0.08f * u;
+      g = 0.22f + 0.56f * u;
+      b = 0.42f + 0.52f * u;
+    } else if (t < 0.78f) {
+      float u = (t - 0.40f) / 0.38f;
+      r = 0.10f + 0.52f * u;
+      g = 0.78f + 0.20f * u;
+      b = 0.94f - 0.42f * u;
+    } else {
+      float u = (t - 0.78f) / 0.22f;
+      r = 0.62f + 0.38f * u;
+      g = 0.98f;
+      b = 0.52f + 0.36f * u;
+    }
+  }
+  float a = t * 1.15f;
+  if (a > 1.0f) a = 1.0f;
+  return pack_argb(r, g, b, a);
+}
+
+bool tgpu_rsx_upload_buffer_to_texture3d(tgpu_rsx *e, uint32_t tex_id,
+                                         const void *src_bytes, uint32_t byte_len,
+                                         uint32_t w, uint32_t h, uint32_t d,
+                                         uint32_t mode) {
+  if (!e || tex_id == 0 || tex_id > TGPU_MAX_TEXTURES || !src_bytes) return false;
+  TgpuTexture *t = &e->texs[tex_id - 1u];
+  if (!t->used || !t->is_3d || !t->vram) return false;
+  if (w == 0u || h == 0u || d == 0u || w != t->width || h != t->height || d != t->depth) return false;
+
+  uint32_t voxels = w * h * d;
+  uint32_t min_bytes = (mode == 2u) ? (voxels * 16u) : (voxels * 4u);
+  if (byte_len < min_bytes) return false;
+
+  u32 *dst = (u32 *)t->vram;
+  u32 lw = log2_pot(w);
+  u32 lh = log2_pot(h);
+  u32 ld = log2_pot(d);
+
+  /* Fast lookup tables for bit-interleaved Morton-3D coordinates when dims <= 64 */
+  u32 mx[64], my[64], mz[64];
+  bool use_lut = (w <= 64u && h <= 64u && d <= 64u);
+  if (use_lut) {
+    for (uint32_t x = 0; x < w; x++) mx[x] = morton3d(x, 0u, 0u, lw, lh, ld);
+    for (uint32_t y = 0; y < h; y++) my[y] = morton3d(0u, y, 0u, lw, lh, ld);
+    for (uint32_t z = 0; z < d; z++) mz[z] = morton3d(0u, 0u, z, lw, lh, ld);
+  }
+
+  if (mode == 0u || mode == 1u) {
+    const float *src = (const float *)src_bytes;
+    for (uint32_t z = 0; z < d; z++) {
+      u32 mz_v = use_lut ? mz[z] : 0u;
+      uint32_t z_off = z * w * h;
+      for (uint32_t y = 0; y < h; y++) {
+        u32 myz_v = use_lut ? (mz_v | my[y]) : 0u;
+        const float *row = src + z_off + y * w;
+        for (uint32_t x = 0; x < w; x++) {
+          u32 idx = use_lut ? (myz_v | mx[x]) : morton3d(x, y, z, lw, lh, ld);
+          dst[idx] = volume_density_argb(row[x], mode);
+        }
+      }
+    }
+  } else if (mode == 2u) {
+    const float *src = (const float *)src_bytes;
+    for (uint32_t z = 0; z < d; z++) {
+      u32 mz_v = use_lut ? mz[z] : 0u;
+      uint32_t z_off = z * w * h * 4u;
+      for (uint32_t y = 0; y < h; y++) {
+        u32 myz_v = use_lut ? (mz_v | my[y]) : 0u;
+        const float *row = src + z_off + y * w * 4u;
+        for (uint32_t x = 0; x < w; x++) {
+          u32 idx = use_lut ? (myz_v | mx[x]) : morton3d(x, y, z, lw, lh, ld);
+          const float *px = row + x * 4u;
+          dst[idx] = pack_argb(px[0], px[1], px[2], px[3]);
+        }
+      }
+    }
+  } else if (mode == 3u) {
+    const uint8_t *src = (const uint8_t *)src_bytes;
+    for (uint32_t z = 0; z < d; z++) {
+      u32 mz_v = use_lut ? mz[z] : 0u;
+      uint32_t z_off = z * w * h * 4u;
+      for (uint32_t y = 0; y < h; y++) {
+        u32 myz_v = use_lut ? (mz_v | my[y]) : 0u;
+        const uint8_t *row = src + z_off + y * w * 4u;
+        for (uint32_t x = 0; x < w; x++) {
+          u32 idx = use_lut ? (myz_v | mx[x]) : morton3d(x, y, z, lw, lh, ld);
+          const uint8_t *px = row + x * 4u;
+          dst[idx] = ((u32)px[3] << 24) | ((u32)px[0] << 16) | ((u32)px[1] << 8) | (u32)px[2];
+        }
+      }
+    }
+  } else if (mode == 4u) {
+    const uint32_t *src = (const uint32_t *)src_bytes;
+    for (uint32_t z = 0; z < d; z++) {
+      u32 mz_v = use_lut ? mz[z] : 0u;
+      uint32_t z_off = z * w * h;
+      for (uint32_t y = 0; y < h; y++) {
+        u32 myz_v = use_lut ? (mz_v | my[y]) : 0u;
+        const uint32_t *row = src + z_off + y * w;
+        for (uint32_t x = 0; x < w; x++) {
+          u32 idx = use_lut ? (myz_v | mx[x]) : morton3d(x, y, z, lw, lh, ld);
+          float v = (float)row[x] * (1.0f / 255.0f);
+          dst[idx] = volume_density_argb(v, 0u);
+        }
+      }
+    }
+  } else {
+    return false;
+  }
+
+  __asm__ volatile("sync" ::: "memory");
+  return true;
+}
+
 uint32_t tgpu_rsx_create_render_target(tgpu_rsx *e, uint32_t width, uint32_t height,
                                        bool with_depth, bool linear, uint32_t *out_tex_id) {
   if (!e || width == 0 || height == 0 || width > 1920u || height > 1080u) return 0;

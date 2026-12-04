@@ -317,6 +317,13 @@ class Nv40Emitter {
         }
         return;
       }
+      if (type.kind === 'array' && type.length !== null) {
+        for (let i = 0; i < type.length; i++) {
+          const path = field ? `${field}[${i}]` : `[${i}]`;
+          allocFloats(uniform, path, type.elem);
+        }
+        return;
+      }
       if (type.kind === 'mat') {
         if (this.curUniformComp > 0) {
           this.nextUniformSlot++;
@@ -615,6 +622,14 @@ class Nv40Emitter {
       }
       return { kind: 'struct', structName: type.name, fields };
     }
+    if (type.kind === 'array' && type.length !== null) {
+      const elements: RegVal[] = [];
+      for (let i = 0; i < type.length; i++) {
+        const path = fieldPrefix ? `${fieldPrefix}[${i}]` : `[${i}]`;
+        elements.push(this.buildUniformVal(uniformName, path, type.elem));
+      }
+      return { kind: 'array', elemType: type.elem, elements };
+    }
     const key = fieldPrefix ? `${uniformName}.${fieldPrefix}` : uniformName;
     const binding = this.uniformLookup.get(key);
     if (!binding) throw new Error(`Uniform binding not found for '${key}'`);
@@ -744,11 +759,38 @@ class Nv40Emitter {
             if (obj.temp) this.releaseVal(obj.val);
             return { val: cloned, temp: true };
           }
-          // Runtime index into small constant array (e.g., pos[vertexIndex])
+          // Runtime index into small constant/uniform array (e.g., pos[vertexIndex] or bones[joint.x])
           const idxRes = this.compileExpr(e.index);
           const idxMat = this.materializeToReg(idxRes.val);
+          const firstElem = obj.val.elements[0]!;
+          if (firstElem.kind === 'umat' || firstElem.kind === 'mat') {
+            const colsCount = firstElem.colsCount;
+            const rowsCount = firstElem.rowsCount;
+            const dstCols: number[] = [];
+            for (let c = 0; c < colsCount; c++) {
+              const r = this.allocReg();
+              this.emit(`MOV R${r}, ${this.matColSrc(firstElem, c)};`);
+              dstCols.push(r);
+            }
+            const cmp = this.allocReg();
+            for (let k = 1; k < obj.val.elements.length; k++) {
+              const kSrc = this.scalarConstSrc(k);
+              this.emitOp2('SEQ', `R${cmp}.x`, `R${idxMat.reg}.x`, kSrc);
+              const ek = obj.val.elements[k]!;
+              if (ek.kind === 'umat' || ek.kind === 'mat') {
+                for (let c = 0; c < colsCount; c++) {
+                  this.emitMix(dstCols[c]!, 'xyzw', `R${dstCols[c]!}`, this.matColSrc(ek, c), `R${cmp}.xxxx`);
+                }
+              }
+            }
+            this.releaseReg(cmp);
+            if (idxMat.owned) this.releaseReg(idxMat.reg);
+            if (idxRes.temp) this.releaseVal(idxRes.val);
+            if (obj.temp) this.releaseVal(obj.val);
+            return { val: { kind: 'mat', cols: dstCols, colsCount, rowsCount }, temp: true };
+          }
           const dst = this.allocReg();
-          const elem0 = this.valToSrc(obj.val.elements[0]!);
+          const elem0 = this.valToSrc(firstElem);
           this.emit(`MOV R${dst}, ${elem0.expr};`);
           const cmp = this.allocReg();
           for (let k = 1; k < obj.val.elements.length; k++) {
@@ -1913,6 +1955,11 @@ class Nv40Emitter {
         cleanup();
         return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
       }
+      case 'bitcast': {
+        this.emit(`MOV R${dst}, R${a.reg};`);
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      }
       default:
         throw new Error(`Unsupported WGSL builtin '${name}' in NV40 codegen`);
     }
@@ -2439,6 +2486,22 @@ class Nv40Emitter {
       }
     }
     if (!entry) throw new Error(`No @${this.stage} entry point found in WGSL module`);
+
+    // Initialize var<private> global variables in root scope
+    for (const gv of this.globalVars.values()) {
+      if (gv.addressSpace === 'private') {
+        if (gv.init) {
+          const r = this.compileExpr(gv.init);
+          const v = r.temp ? r.val : this.cloneVal(r.val);
+          this.defineLocal(gv.name, v);
+          if (r.temp) this.releaseVal(r.val);
+        } else {
+          const z = this.zeroVal(gv.type);
+          this.defineLocal(gv.name, z);
+          this.releaseVal(z);
+        }
+      }
+    }
 
     this.bindEntryParams(entry);
     if (this.stage === 'fragment' && this.bodyHasEarlyReturn(entry.body)) {

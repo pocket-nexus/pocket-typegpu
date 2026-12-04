@@ -295,6 +295,23 @@ static JSValue js_upload_compute_to_tex(JSContext *ctx, JSValueConst this_val, i
   return JS_NewBool(ctx, tgpu_rsx_upload_buffer_to_texture(g_rsx, bid, tid, w, h, mode));
 }
 
+/* __tgpu.uploadComputeBufferToTexture3D(bufId, texId, w, h, d, mode) -> boolean */
+static JSValue js_upload_compute_to_tex3d(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 6) return JS_FALSE;
+  uint32_t bid = 0, tid = 0, w = 0, h = 0, d = 0, mode = 0;
+  if (JS_ToUint32(ctx, &bid, argv[0]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &tid, argv[1]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &w, argv[2]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &h, argv[3]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &d, argv[4]) != 0) return JS_FALSE;
+  if (JS_ToUint32(ctx, &mode, argv[5]) != 0) return JS_FALSE;
+  uint32_t cap = 0u;
+  const void *src = tgpu_rsx_buffer_ptr(g_rsx, bid, &cap);
+  if (!src || cap == 0u) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_upload_buffer_to_texture3d(g_rsx, tid, src, cap, w, h, d, mode));
+}
+
 /* __tgpu.createVertexBuffer(typedArray) -> number */
 static JSValue js_create_vertex_buffer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -783,6 +800,7 @@ bool tgpu_js_install(JSContext *ctx, tgpu_rsx *rsx, tgpu_spu *spu) {
   JS_SetPropertyStr(ctx, mod, "readComputeBuffer", JS_NewCFunction(ctx, js_read_compute_buffer, "readComputeBuffer", 3));
   JS_SetPropertyStr(ctx, mod, "uploadComputeBufferToVertexBuffer", JS_NewCFunction(ctx, js_upload_compute_to_vbuf, "uploadComputeBufferToVertexBuffer", 4));
   JS_SetPropertyStr(ctx, mod, "uploadComputeBufferToTexture", JS_NewCFunction(ctx, js_upload_compute_to_tex, "uploadComputeBufferToTexture", 5));
+  JS_SetPropertyStr(ctx, mod, "uploadComputeBufferToTexture3D", JS_NewCFunction(ctx, js_upload_compute_to_tex3d, "uploadComputeBufferToTexture3D", 6));
   JS_SetPropertyStr(ctx, mod, "createVertexBuffer", JS_NewCFunction(ctx, js_create_vertex_buffer, "createVertexBuffer", 1));
   JS_SetPropertyStr(ctx, mod, "updateVertexBuffer", JS_NewCFunction(ctx, js_update_vertex_buffer, "updateVertexBuffer", 3));
   JS_SetPropertyStr(ctx, mod, "createIndexBuffer", JS_NewCFunction(ctx, js_create_index_buffer, "createIndexBuffer", 2));

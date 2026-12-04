@@ -8,13 +8,13 @@
 
 typedef struct tgpu_rsx tgpu_rsx;
 
-#define TGPU_MAX_PIPELINES      96u
+#define TGPU_MAX_PIPELINES      128u
 #define TGPU_MAX_BUFFERS        128u
 #define TGPU_MAX_VBUFS          64u
 #define TGPU_MAX_IBUFS          64u
 #define TGPU_MAX_TEXTURES       64u
 #define TGPU_MAX_USER_RTTS      8u
-#define TGPU_MAX_CONST_SLOTS    24u
+#define TGPU_MAX_CONST_SLOTS    40u
 #define TGPU_MAX_CMDS           128u
 #define TGPU_MAX_VERTEX_ATTRIBS 8u
 #define TGPU_MAX_TEX_UNITS      4u
@@ -163,6 +163,12 @@ uint32_t tgpu_rsx_create_texture_3d(tgpu_rsx *eng, uint32_t width, uint32_t heig
                                     bool linear, bool repeat);
 bool tgpu_rsx_upload_texture_3d(tgpu_rsx *eng, uint32_t tex_id,
                                 const uint8_t *rgba, uint32_t total_len);
+/* Fast C bridge: Morton-3D swizzle a Cell 6xSPU main-RAM compute volume directly into an RSX 3D texture.
+ * mode: 0=f32 bio-cyan/emerald/gold, 1=f32 plasma violet/magenta/gold, 2=vec4f RGBA, 3=u32 RGBA8, 4=u32 volume. */
+bool tgpu_rsx_upload_buffer_to_texture3d(tgpu_rsx *eng, uint32_t tex_id,
+                                         const void *src_bytes, uint32_t byte_len,
+                                         uint32_t w, uint32_t h, uint32_t d,
+                                         uint32_t mode);
 
 /* User Offscreen Render Target (RGBA8 color + optional Z24S8 depth/stencil).
  * Returns 1-based rt_id or 0, and outputs a 1-based tex_id usable on sampler unit 0..3. */

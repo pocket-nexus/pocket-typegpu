@@ -246,5 +246,37 @@
   {
     "key": "shaders/fluid.fpo",
     "file": "../generated/shaders/fluid.fpo"
+  },
+  {
+    "key": "shaders/fluid_atomics.vpo",
+    "file": "../generated/shaders/fluid_atomics.vpo"
+  },
+  {
+    "key": "shaders/fluid_atomics.fpo",
+    "file": "../generated/shaders/fluid_atomics.fpo"
+  },
+  {
+    "key": "shaders/sort.vpo",
+    "file": "../generated/shaders/sort.vpo"
+  },
+  {
+    "key": "shaders/sort.fpo",
+    "file": "../generated/shaders/sort.fpo"
+  },
+  {
+    "key": "shaders/slime_3d.vpo",
+    "file": "../generated/shaders/slime_3d.vpo"
+  },
+  {
+    "key": "shaders/slime_3d.fpo",
+    "file": "../generated/shaders/slime_3d.fpo"
+  },
+  {
+    "key": "shaders/mesh_skinning.vpo",
+    "file": "../generated/shaders/mesh_skinning.vpo"
+  },
+  {
+    "key": "shaders/mesh_skinning.fpo",
+    "file": "../generated/shaders/mesh_skinning.fpo"
   }
 ]

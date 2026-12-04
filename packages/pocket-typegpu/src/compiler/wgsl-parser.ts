@@ -758,11 +758,12 @@ class Parser {
     }
     if (t.kind === 'ident') {
       const name = this.next().text;
-      // Parameterized constructor like vec3<f32>(...) or array<vec2f, 3>(...)
+      // Parameterized constructor like vec3<f32>(...), array<vec2f, 3>(...), or bitcast<u32>(...)
       let typeArgs: WgslType[] | undefined;
       if (
         (name === 'vec2' || name === 'vec3' || name === 'vec4' ||
-         name === 'mat2x2' || name === 'mat3x3' || name === 'mat4x4' || name === 'array') &&
+         name === 'mat2x2' || name === 'mat3x3' || name === 'mat4x4' ||
+         name === 'array' || name === 'bitcast') &&
         this.peek().text === '<'
       ) {
         const saved = this.pos;
@@ -788,7 +789,25 @@ class Parser {
           args.push(this.parseExpr());
           this.match(',');
         }
-        return { kind: 'call', callee: name, typeArgs, args };
+        // Resolve type aliases used as constructor calls (e.g. alias Float4 = vec4<f32>; Float4(...))
+        let callee = name;
+        const aliased = !typeArgs ? this.typeAliases.get(name) : undefined;
+        if (aliased) {
+          if (aliased.kind === 'vec') {
+            const sfx = aliased.scalar === 'u32' ? 'u' : aliased.scalar === 'i32' ? 'i' : 'f';
+            callee = `vec${aliased.size}${sfx}`;
+          } else if (aliased.kind === 'mat') {
+            callee = `mat${aliased.cols}x${aliased.rows}f`;
+          } else if (aliased.kind === 'scalar') {
+            callee = aliased.scalar;
+          } else if (aliased.kind === 'struct') {
+            callee = aliased.name;
+          } else if (aliased.kind === 'array') {
+            callee = 'array';
+            typeArgs = [aliased];
+          }
+        }
+        return { kind: 'call', callee, typeArgs, args };
       }
       return { kind: 'ident', name };
     }
