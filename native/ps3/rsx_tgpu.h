@@ -13,9 +13,10 @@ typedef struct tgpu_rsx tgpu_rsx;
 #define TGPU_MAX_VBUFS          64u
 #define TGPU_MAX_IBUFS          64u
 #define TGPU_MAX_TEXTURES       64u
-#define TGPU_MAX_USER_RTTS      8u
+#define TGPU_MAX_USER_RTTS      16u
+#define TGPU_MAX_CUBE_RTTS      4u
 #define TGPU_MAX_CONST_SLOTS    40u
-#define TGPU_MAX_CMDS           128u
+#define TGPU_MAX_CMDS           256u
 #define TGPU_MAX_VERTEX_ATTRIBS 8u
 #define TGPU_MAX_TEX_UNITS      4u
 
@@ -175,6 +176,13 @@ bool tgpu_rsx_upload_buffer_to_texture3d(tgpu_rsx *eng, uint32_t tex_id,
 uint32_t tgpu_rsx_create_render_target(tgpu_rsx *eng, uint32_t width, uint32_t height,
                                        bool with_depth, bool linear, uint32_t *out_tex_id);
 
+/* Hardware RSX 6-Face Cube Render Target (power-of-two size, linear scratch + Z24S8 depth,
+ * hardware rsxSetConvertSwizzleFormat into 128B-aligned Morton-swizzled RSX CUBE texture).
+ * Returns 1-based cube_rt_id or 0, and outputs a 1-based cubemap tex_id usable on unit 0..3. */
+uint32_t tgpu_rsx_create_cube_render_target(tgpu_rsx *eng, uint32_t size,
+                                            bool with_depth, bool linear,
+                                            uint32_t *out_tex_id);
+
 /* Frame & multi-pass command recording (invoked from JS TypeGPU runtime). */
 void tgpu_rsx_set_render_scale(tgpu_rsx *eng, uint32_t scale_mode);
 void tgpu_rsx_begin_frame(tgpu_rsx *eng, float clear_r, float clear_g, float clear_b, float clear_a);
@@ -189,6 +197,10 @@ void tgpu_rsx_begin_render_target(tgpu_rsx *eng, uint32_t rt_id, uint32_t clear_
                                   bool clear_color, bool clear_depth, bool clear_stencil,
                                   uint8_t stencil_val);
 void tgpu_rsx_end_render_target(tgpu_rsx *eng);
+
+void tgpu_rsx_begin_cube_render_target_face(tgpu_rsx *eng, uint32_t cube_rt_id, uint32_t face,
+                                            uint32_t clear_argb, bool clear_color, bool clear_depth);
+void tgpu_rsx_end_cube_render_target_face(tgpu_rsx *eng, uint32_t cube_rt_id, uint32_t face);
 
 /* Backward-compatible draw command (vid stream or legacy boids instanced path). */
 void tgpu_rsx_draw(tgpu_rsx *eng,

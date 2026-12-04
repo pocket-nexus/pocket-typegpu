@@ -278,5 +278,93 @@
   {
     "key": "shaders/mesh_skinning.fpo",
     "file": "../generated/shaders/mesh_skinning.fpo"
+  },
+  {
+    "key": "shaders/point_shadow_depth.vpo",
+    "file": "../generated/shaders/point_shadow_depth.vpo"
+  },
+  {
+    "key": "shaders/point_shadow_depth.fpo",
+    "file": "../generated/shaders/point_shadow_depth.fpo"
+  },
+  {
+    "key": "shaders/point_shadow_main.vpo",
+    "file": "../generated/shaders/point_shadow_main.vpo"
+  },
+  {
+    "key": "shaders/point_shadow_main.fpo",
+    "file": "../generated/shaders/point_shadow_main.fpo"
+  },
+  {
+    "key": "shaders/rc_scene.vpo",
+    "file": "../generated/shaders/rc_scene.vpo"
+  },
+  {
+    "key": "shaders/rc_scene.fpo",
+    "file": "../generated/shaders/rc_scene.fpo"
+  },
+  {
+    "key": "shaders/rc_cascade_hi.vpo",
+    "file": "../generated/shaders/rc_cascade_hi.vpo"
+  },
+  {
+    "key": "shaders/rc_cascade_hi.fpo",
+    "file": "../generated/shaders/rc_cascade_hi.fpo"
+  },
+  {
+    "key": "shaders/rc_cascade_lo.vpo",
+    "file": "../generated/shaders/rc_cascade_lo.vpo"
+  },
+  {
+    "key": "shaders/rc_cascade_lo.fpo",
+    "file": "../generated/shaders/rc_cascade_lo.fpo"
+  },
+  {
+    "key": "shaders/rc_display.vpo",
+    "file": "../generated/shaders/rc_display.vpo"
+  },
+  {
+    "key": "shaders/rc_display.fpo",
+    "file": "../generated/shaders/rc_display.fpo"
+  },
+  {
+    "key": "shaders/jfa_seed.vpo",
+    "file": "../generated/shaders/jfa_seed.vpo"
+  },
+  {
+    "key": "shaders/jfa_seed.fpo",
+    "file": "../generated/shaders/jfa_seed.fpo"
+  },
+  {
+    "key": "shaders/jfa_step.vpo",
+    "file": "../generated/shaders/jfa_step.vpo"
+  },
+  {
+    "key": "shaders/jfa_step.fpo",
+    "file": "../generated/shaders/jfa_step.fpo"
+  },
+  {
+    "key": "shaders/jfa_display.vpo",
+    "file": "../generated/shaders/jfa_display.vpo"
+  },
+  {
+    "key": "shaders/jfa_display.fpo",
+    "file": "../generated/shaders/jfa_display.fpo"
+  },
+  {
+    "key": "shaders/glass_bg.vpo",
+    "file": "../generated/shaders/glass_bg.vpo"
+  },
+  {
+    "key": "shaders/glass_bg.fpo",
+    "file": "../generated/shaders/glass_bg.fpo"
+  },
+  {
+    "key": "shaders/glass_lens.vpo",
+    "file": "../generated/shaders/glass_lens.vpo"
+  },
+  {
+    "key": "shaders/glass_lens.fpo",
+    "file": "../generated/shaders/glass_lens.fpo"
   }
 ]

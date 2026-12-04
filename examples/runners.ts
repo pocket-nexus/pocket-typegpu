@@ -1,5 +1,5 @@
 /**
- * Live interactive runners for all 30 ported Official TypeGPU Examples on PS3 (M2.5).
+ * Live interactive runners for all 34 ported Official TypeGPU Examples on PS3 (M2.6 Multi-Pass 3D/GI).
  */
 
 import {
@@ -3586,6 +3586,654 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // -------------------------------------------------------------------------
+  // 31. rendering/point-light-shadow — 6-Face 128x128 RSX Cube Shadow Map RTT
+  // -------------------------------------------------------------------------
+  const plsDepthPipe = root.createRenderPipeline('point_shadow_depth');
+  const plsMainPipe = root.createRenderPipeline('point_shadow_main');
+  const plsCubeRt = root.createCubeRenderTarget(128, { withDepth: true, linear: false });
+
+  const plsBoxMesh = buildBoxMesh(1.0, 1.0, 1.0);
+  const plsPillarMesh = buildBoxMesh(0.42, 2.8, 0.42);
+  const plsTorusMesh = buildTorusMesh(0.62, 0.20, 24, 14);
+  const plsBulbMesh = buildSphereMesh(0.20, 12, 16);
+  const plsFloorMesh = buildPlaneMesh(12.4);
+
+  const plsBoxVb = root.createVertexBuffer(plsBoxMesh.vertices);
+  const plsBoxIb = root.createIndexBuffer(plsBoxMesh.indices);
+  const plsPillarVb = root.createVertexBuffer(plsPillarMesh.vertices);
+  const plsPillarIb = root.createIndexBuffer(plsPillarMesh.indices);
+  const plsTorusVb = root.createVertexBuffer(plsTorusMesh.vertices);
+  const plsTorusIb = root.createIndexBuffer(plsTorusMesh.indices);
+  const plsBulbVb = root.createVertexBuffer(plsBulbMesh.vertices);
+  const plsBulbIb = root.createIndexBuffer(plsBulbMesh.indices);
+  const plsFloorVb = root.createVertexBuffer(plsFloorMesh.vertices);
+  const plsFloorIb = root.createIndexBuffer(plsFloorMesh.indices);
+
+  const plsVpU = root.createUniform({
+    mvp: mat4Identity(),
+    model: mat4Identity(),
+    normalMat: new Float32Array(9),
+    albedoMode: d.vec4f(0.88, 0.85, 0.82, 0.0),
+  });
+  const plsMainFpU = root.createUniform({
+    lightPos: d.vec3f(0.0, 1.1, 0.0),
+    farPlane: 16.0,
+    camPos: d.vec3f(0.0, 1.6, 4.1),
+    pad0: 0.0,
+    lightColor: d.vec3f(1.0, 0.90, 0.72),
+    pad1: 0.0,
+  });
+
+  const plsCamProj = mat4Perspective((56 * Math.PI) / 180, ASPECT, 0.12, 40.0);
+  // 90-degree square projection with negated X so right-handed lookAt matches RSX CUBE faces!
+  const plsCubeProj = mat4Perspective(Math.PI * 0.5, 1.0, 0.12, 16.0);
+  plsCubeProj[0] = -plsCubeProj[0]!;
+
+  const plsFaceDirs: readonly (readonly [number, number, number])[] = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ];
+  const plsFaceUps: readonly (readonly [number, number, number])[] = [
+    [0, 1, 0],
+    [0, 1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+    [0, 1, 0],
+    [0, 1, 0],
+  ];
+
+  const plsWarmths = [
+    { name: 'WARM GOLD', col: d.vec3f(1.0, 0.88, 0.66) },
+    { name: 'COOL CYAN', col: d.vec3f(0.58, 0.92, 1.0) },
+    { name: 'SUNSET', col: d.vec3f(1.0, 0.56, 0.34) },
+  ] as const;
+
+  let plsTime = 0.95;
+  let plsOrbitOn = true;
+  let plsWarmthIdx = 0;
+  let plsCamYaw = 0.18;
+  let plsCamPitch = 0.28;
+
+  // Enclosed architectural room boundary panels (all inward-facing box/plane faces)
+  const plsFloorModel = mat4Translate(0, -1.65, 0);
+  const plsCeilModel = mat4Mul(mat4Translate(0, 4.4, 0), mat4Scale(12.6, 0.25, 12.6));
+  const plsBackWallModel = mat4Mul(mat4Translate(0, 1.4, -6.1), mat4Scale(12.6, 6.4, 0.25));
+  const plsFrontWallModel = mat4Mul(mat4Translate(0, 1.4, 6.1), mat4Scale(12.6, 6.4, 0.25));
+  const plsLeftWallModel = mat4Mul(mat4Translate(-6.1, 1.4, 0), mat4Scale(0.25, 6.4, 12.6));
+  const plsRightWallModel = mat4Mul(mat4Translate(6.1, 1.4, 0), mat4Scale(0.25, 6.4, 12.6));
+
+  const plsStaticPillars = [
+    { model: mat4Translate(-3.35, -0.25, -3.15), albedo: d.vec3f(0.86, 0.88, 0.92) },
+    { model: mat4Translate(3.35, -0.25, -3.15), albedo: d.vec3f(0.86, 0.88, 0.92) },
+    { model: mat4Translate(-3.35, -0.25, 3.15), albedo: d.vec3f(0.86, 0.88, 0.92) },
+    { model: mat4Translate(3.35, -0.25, 3.15), albedo: d.vec3f(0.86, 0.88, 0.92) },
+  ];
+
+  const pointLightShadowExample: RunningExample = {
+    id: 'point-light-shadow',
+    shortName: '31 PtShadow',
+    title: 'Point Light Shadow (point-light-shadow)',
+    officialPath: 'rendering/point-light-shadow',
+    pipelineBadge: 'RSX 6-FACE CUBE RTT',
+    description: '6-face 128x128 RSX Cube RTT shadow map + 360-deg room lighting',
+    defaultScale: '720p',
+    usesSpu: false,
+    getPipelineInfo: () => plsMainPipe.info,
+    getStatusLine: () =>
+      `CUBE 6x128 | ${plsOrbitOn ? 'ORBIT' : 'LOCKED'} | ${plsWarmths[plsWarmthIdx]!.name}`,
+    getControlsHint: '[L-Stick] Orbit Cam  [X] Light Orbit  [SQR] Light Warmth',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.04);
+      if (inp.pressed.cross) plsOrbitOn = !plsOrbitOn;
+      if (inp.pressed.square) plsWarmthIdx = (plsWarmthIdx + 1) % plsWarmths.length;
+      if (plsOrbitOn) plsTime = (plsTime + dt) % 1000;
+
+      plsCamYaw = (plsCamYaw + inp.lx * dt * 1.45) % (Math.PI * 2);
+      plsCamPitch = Math.max(-0.08, Math.min(0.62, plsCamPitch - inp.ly * dt * 1.0));
+
+      // Moving point light inside the 3D room casting 360-degree omnidirectional shadows
+      const lx = Math.cos(plsTime * 0.75) * 1.15;
+      const ly = 0.95 + Math.sin(plsTime * 1.25) * 0.45;
+      const lz = Math.sin(plsTime * 0.75) * 1.15;
+      const lightPosVec = d.vec3f(lx, ly, lz);
+
+      // Camera framed inside the gallery room (radius 5.25) with clear panoramic view of shadows
+      const camR = 5.25;
+      const ex = Math.sin(plsCamYaw) * Math.cos(plsCamPitch) * camR;
+      const ey = 0.85 + Math.sin(plsCamPitch) * camR;
+      const ez = Math.cos(plsCamYaw) * Math.cos(plsCamPitch) * camR;
+      const camView = mat4LookAt([ex, ey, ez], [0, 0.25, 0], [0, 1, 0]);
+      const camViewProj = mat4Mul(plsCamProj, camView);
+
+      // Dynamic shadow casters orbiting around the room center
+      const casterObjs: {
+        vb: typeof plsBoxVb;
+        ib: typeof plsBoxIb;
+        count: number;
+        model: ReturnType<typeof mat4Identity>;
+        albedo: ReturnType<typeof d.vec3f>;
+      }[] = [];
+
+      for (let i = 0; i < plsStaticPillars.length; i++) {
+        const pil = plsStaticPillars[i]!;
+        casterObjs.push({
+          vb: plsPillarVb,
+          ib: plsPillarIb,
+          count: plsPillarMesh.indices.length,
+          model: pil.model,
+          albedo: pil.albedo,
+        });
+      }
+
+      const cubeColors = [
+        d.vec3f(0.96, 0.34, 0.28),
+        d.vec3f(0.22, 0.78, 0.96),
+        d.vec3f(0.98, 0.76, 0.18),
+        d.vec3f(0.32, 0.88, 0.56),
+      ];
+      for (let i = 0; i < 4; i++) {
+        const a = plsTime * 0.42 + (i * Math.PI) / 2;
+        const bx = Math.cos(a) * 2.15;
+        const by = 0.15 + Math.sin(plsTime * 1.1 + i * 1.7) * 0.42;
+        const bz = Math.sin(a) * 2.15;
+        const m = mat4Mul(
+          mat4Translate(bx, by, bz),
+          mat4Mul(
+            mat4RotateY(plsTime * 0.85 + i),
+            mat4Mul(mat4RotateX(plsTime * 0.55 + i * 0.7), mat4Scale(0.54, 0.54, 0.54)),
+          ),
+        );
+        casterObjs.push({
+          vb: plsBoxVb,
+          ib: plsBoxIb,
+          count: plsBoxMesh.indices.length,
+          model: m,
+          albedo: cubeColors[i]!,
+        });
+      }
+
+      const torusModel = mat4Mul(
+        mat4Translate(0, -0.42, 0),
+        mat4Mul(mat4RotateY(-plsTime * 0.6), mat4RotateX(0.45 + Math.sin(plsTime * 0.7) * 0.3)),
+      );
+      casterObjs.push({
+        vb: plsTorusVb,
+        ib: plsTorusIb,
+        count: plsTorusMesh.indices.length,
+        model: torusModel,
+        albedo: d.vec3f(0.86, 0.62, 0.98),
+      });
+
+      const depthState = {
+        depthTest: true,
+        depthWrite: true,
+        depthCompare: 'less' as const,
+        cullMode: 'none' as const,
+      };
+      const mainState = {
+        depthTest: true,
+        depthWrite: true,
+        depthCompare: 'less' as const,
+        cullMode: 'back' as const,
+        frontFace: 'ccw' as const,
+      };
+
+      root.beginFrame([0.03, 0.04, 0.07, 1.0]);
+
+      // PASSES 1..6: Render 6 omnidirectional cube faces (+X,-X,+Y,-Y,+Z,-Z) into 128x128 Cube RTT
+      const lightPosFar = d.vec4f(lx, ly, lz, 16.0);
+      for (let face = 0; face < 6; face++) {
+        const fd = plsFaceDirs[face]!;
+        const fu = plsFaceUps[face]!;
+        const fView = mat4LookAt([lx, ly, lz], [lx + fd[0], ly + fd[1], lz + fd[2]], fu);
+        const fVp = mat4Mul(plsCubeProj, fView);
+
+        root.beginCubeRenderTargetFace(plsCubeRt, face, {
+          clearColor: [1.0, 1.0, 1.0, 1.0],
+          clearDepth: true,
+        });
+        for (let i = 0; i < casterObjs.length; i++) {
+          const obj = casterObjs[i]!;
+          plsVpU.patch({
+            mvp: mat4Mul(fVp, obj.model),
+            model: obj.model,
+            normalMat: mat3NormalMatrix(obj.model),
+            albedoMode: lightPosFar,
+          });
+          plsDepthPipe
+            .withUniforms({ vp: plsVpU })
+            .withVertexLayout(mesh3dLayout, obj.vb)
+            .withIndexBuffer(obj.ib)
+            .withState(depthState)
+            .drawIndexed(obj.count);
+        }
+        root.endCubeRenderTargetFace(plsCubeRt, face);
+      }
+
+      // PASS 7: Camera POV 3D room shaded with live hardware RSX CubeMap omnidirectional shadows
+      const lightCol = plsWarmths[plsWarmthIdx]!.col;
+      plsMainFpU.patch({
+        lightPos: lightPosVec,
+        farPlane: 16.0,
+        camPos: d.vec3f(ex, ey, ez),
+        pad0: 0.0,
+        lightColor: lightCol,
+        pad1: 0.0,
+      });
+      const drawMainMesh = (
+        vb: typeof plsBoxVb,
+        ib: typeof plsBoxIb,
+        count: number,
+        model: ReturnType<typeof mat4Identity>,
+        albedo: ReturnType<typeof d.vec3f>,
+        surfaceMode: number,
+      ) => {
+        plsVpU.patch({
+          mvp: mat4Mul(camViewProj, model),
+          model,
+          normalMat: mat3NormalMatrix(model),
+          albedoMode: d.vec4f(albedo.x, albedo.y, albedo.z, surfaceMode),
+        });
+        plsMainPipe
+          .withUniforms({ vp: plsVpU, fp: plsMainFpU })
+          .withTexture(plsCubeRt.texture, 0)
+          .withVertexLayout(mesh3dLayout, vb)
+          .withIndexBuffer(ib)
+          .withState(mainState)
+          .drawIndexed(count);
+      };
+
+      // Room floor + colorful gallery walls + ceiling
+      drawMainMesh(plsFloorVb, plsFloorIb, plsFloorMesh.indices.length, plsFloorModel, d.vec3f(0.76, 0.78, 0.84), 1.0);
+      drawMainMesh(plsBoxVb, plsBoxIb, plsBoxMesh.indices.length, plsCeilModel, d.vec3f(0.62, 0.66, 0.74), 2.0);
+      drawMainMesh(plsBoxVb, plsBoxIb, plsBoxMesh.indices.length, plsBackWallModel, d.vec3f(0.76, 0.78, 0.84), 2.0);
+      drawMainMesh(plsBoxVb, plsBoxIb, plsBoxMesh.indices.length, plsFrontWallModel, d.vec3f(0.72, 0.74, 0.82), 2.0);
+      drawMainMesh(plsBoxVb, plsBoxIb, plsBoxMesh.indices.length, plsLeftWallModel, d.vec3f(0.90, 0.40, 0.36), 2.0);
+      drawMainMesh(plsBoxVb, plsBoxIb, plsBoxMesh.indices.length, plsRightWallModel, d.vec3f(0.28, 0.72, 0.88), 2.0);
+
+      // Pillars, orbiting cubes & torus
+      for (let i = 0; i < casterObjs.length; i++) {
+        const obj = casterObjs[i]!;
+        drawMainMesh(obj.vb, obj.ib, obj.count, obj.model, obj.albedo, 0.0);
+      }
+
+      // Glowing point-light orb at lightPos
+      drawMainMesh(plsBulbVb, plsBulbIb, plsBulbMesh.indices.length, mat4Translate(lx, ly, lz), lightCol, 3.0);
+
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 32. rendering/radiance-cascades — 4-Pass Offscreen RTT 2D Global Illumination
+  // -------------------------------------------------------------------------
+  const rcScenePipe = root.createRenderPipeline('rc_scene');
+  const rcCascadeHiPipe = root.createRenderPipeline('rc_cascade_hi');
+  const rcCascadeLoPipe = root.createRenderPipeline('rc_cascade_lo');
+  const rcDisplayPipe = root.createRenderPipeline('rc_display');
+
+  const rcSceneRt = root.createRenderTarget(320, 320, { withDepth: false, linear: true });
+  const rcC1Rt = root.createRenderTarget(128, 128, { withDepth: false, linear: true });
+  const rcC0Rt = root.createRenderTarget(128, 128, { withDepth: false, linear: true });
+
+  const rcUniform = root.createUniform({
+    cursorPos: d.vec2f(0.52, 0.56),
+    aspect: ASPECT,
+    time: 0.0,
+    layoutMode: 0.0,
+    giMode: 0.0,
+    pad0: 0.0,
+    pad1: 0.0,
+  });
+
+  const rcLayoutNames = ['GALLERY', 'DOUBLE-SLIT', 'TEMPLE'] as const;
+  let rcLayoutIdx = 0;
+  let rcDirectOnly = false;
+  let rcTime = 0.0;
+  let rcCurX = 0.52;
+  let rcCurY = 0.56;
+  let rcUserMoved = false;
+
+  const radianceCascadesExample: RunningExample = {
+    id: 'radiance-cascades',
+    shortName: '32 RadCasc',
+    title: 'Radiance Cascades (radiance-cascades)',
+    officialPath: 'rendering/radiance-cascades',
+    pipelineBadge: 'RSX 4-PASS GI RTT',
+    description: '4-pass RSX offscreen RTT multi-cascade 2D Global Illumination',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => rcCascadeLoPipe.info,
+    getStatusLine: () =>
+      `C1 128->C0 128 | ${rcLayoutNames[rcLayoutIdx]!} | ${rcDirectOnly ? 'DIRECT' : 'FULL GI'}`,
+    getControlsHint: '[L-Stick] Move Light  [X] Layout  [SQR] Full GI/Direct',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.04);
+      rcTime = (rcTime + dt) % 1000;
+      if (inp.pressed.cross) rcLayoutIdx = (rcLayoutIdx + 1) % rcLayoutNames.length;
+      if (inp.pressed.square) rcDirectOnly = !rcDirectOnly;
+
+      if (Math.abs(inp.lx) > 0.01 || Math.abs(inp.ly) > 0.01) {
+        rcUserMoved = true;
+        rcCurX = Math.max(0.08, Math.min(0.92, rcCurX + inp.lx * dt * 0.42));
+        rcCurY = Math.max(0.10, Math.min(0.90, rcCurY + inp.ly * dt * 0.42));
+      } else if (!rcUserMoved) {
+        rcCurX = 0.52 + Math.cos(rcTime * 0.65) * 0.07;
+        rcCurY = 0.56 + Math.sin(rcTime * 0.95) * 0.07;
+      }
+
+      rcUniform.patch({
+        cursorPos: d.vec2f(rcCurX, rcCurY),
+        aspect: ASPECT,
+        time: rcTime,
+        layoutMode: rcLayoutIdx,
+        giMode: rcDirectOnly ? 1.0 : 0.0,
+      });
+
+      root.beginFrame([0.02, 0.025, 0.04, 1.0]);
+
+      // Pass 1: Scene emitters & occluders -> RTT_SCENE (256x256)
+      root.beginRenderTarget(rcSceneRt, { clearColor: [0, 0, 0, 0], clearDepth: false });
+      rcScenePipe.withUniforms({ fp: rcUniform }).draw(3);
+      root.endRenderTarget();
+
+      // Pass 2: Far-field cascade C1 (16 angular bins x 32x32 probes) -> RTT_C1 (128x128)
+      root.beginRenderTarget(rcC1Rt, { clearColor: [0, 0, 0, 1], clearDepth: false });
+      rcCascadeHiPipe.withUniforms({ fp: rcUniform }).withTexture(rcSceneRt.texture, 0).draw(3);
+      root.endRenderTarget();
+
+      // Pass 3: Near-field cascade C0 + bilinear C1 merge -> RTT_C0 (192x192)
+      root.beginRenderTarget(rcC0Rt, { clearColor: [0, 0, 0, 1], clearDepth: false });
+      rcCascadeLoPipe
+        .withUniforms({ fp: rcUniform })
+        .withTexture(rcSceneRt.texture, 0)
+        .withTexture(rcC1Rt.texture, 1)
+        .draw(3);
+      root.endRenderTarget();
+
+      // Pass 4: Crisp 1080p ACES filmic composite
+      rcDisplayPipe
+        .withUniforms({ fp: rcUniform })
+        .withTexture(rcSceneRt.texture, 0)
+        .withTexture(rcC0Rt.texture, 1)
+        .draw(3);
+
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 33. algorithms/jump-flood-voronoi — 8-Pass GPU Jump Flood Algorithm RTT
+  // -------------------------------------------------------------------------
+  const jfaSeedPipe = root.createRenderPipeline('jfa_seed');
+  const jfaStepPipe = root.createRenderPipeline('jfa_step');
+  const jfaDisplayPipe = root.createRenderPipeline('jfa_display');
+
+  const JFA_RES = 256;
+  const jfaRtA = root.createRenderTarget(JFA_RES, JFA_RES, { withDepth: false, linear: false });
+  const jfaRtB = root.createRenderTarget(JFA_RES, JFA_RES, { withDepth: false, linear: false });
+
+  const JFA_SEEDS = 28;
+  const jfaSeedPos = new Float32Array(JFA_SEEDS * 2);
+  const jfaSeedVel = new Float32Array(JFA_SEEDS * 2);
+  const jfaQuadVerts = new Float32Array(JFA_SEEDS * 6 * 5);
+  const jfaSeedVb = root.createVertexBuffer(jfaQuadVerts);
+  const jfaSeedLayout: VertexLayoutDescriptor = {
+    stride: 20,
+    attribs: [
+      { vreg: 0, comps: 2, type: 'f32', offset: 0 },
+      { vreg: 1, comps: 3, type: 'f32', offset: 8 },
+    ],
+  };
+
+  let jfaRng = 133791;
+  const jfaRand = () => {
+    jfaRng = (Math.imul(jfaRng, 1664525) + 1013904223) >>> 0;
+    return jfaRng / 4294967296;
+  };
+  const initJfaSeeds = () => {
+    // Seed 0 = Hero gold seed near center
+    jfaSeedPos[0] = 0.5;
+    jfaSeedPos[1] = 0.5;
+    jfaSeedVel[0] = 0.0;
+    jfaSeedVel[1] = 0.0;
+    for (let i = 1; i < JFA_SEEDS; i++) {
+      jfaSeedPos[i * 2] = 0.08 + jfaRand() * 0.84;
+      jfaSeedPos[i * 2 + 1] = 0.12 + jfaRand() * 0.76;
+      const ang = jfaRand() * Math.PI * 2;
+      const spd = 0.045 + jfaRand() * 0.065;
+      jfaSeedVel[i * 2] = Math.cos(ang) * spd;
+      jfaSeedVel[i * 2 + 1] = Math.sin(ang) * spd;
+    }
+  };
+  initJfaSeeds();
+
+  const jfaStepU = root.createUniform({ stepUv: 0.5, aspect: ASPECT, pad0: 0, pad1: 0 });
+  const jfaDispU = root.createUniform({
+    aspect: ASPECT,
+    time: 0,
+    viewMode: 0,
+    texelSize: 1.0 / JFA_RES,
+  });
+
+  const jfaViewNames = ['VORONOI+SDF', 'PURE VORONOI', 'DIST FIELD'] as const;
+  const jfaSteps = [128, 64, 32, 16, 8, 4, 2, 1] as const;
+  let jfaViewIdx = 0;
+  let jfaPaused = false;
+  let jfaTime = 0;
+
+  const jumpFloodVoronoiExample: RunningExample = {
+    id: 'jump-flood-voronoi',
+    shortName: '33 JFA',
+    title: 'Jump Flood Voronoi (jump-flood-voronoi)',
+    officialPath: 'algorithms/jump-flood-voronoi',
+    pipelineBadge: 'RSX 8-PASS JFA RTT',
+    description: '8-pass RSX ping-pong JFA Voronoi mosaic & Euclidean SDF rings',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => jfaStepPipe.info,
+    getStatusLine: () =>
+      `28 SEEDS 8 PASS | ${jfaViewNames[jfaViewIdx]!} | ${jfaPaused ? 'PAUSED' : 'LIVE'}`,
+    getControlsHint: '[L-Stick] Hero Seed  [X] View Mode  [SQR] Pause/Re-Seed',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.04);
+      if (inp.pressed.cross) jfaViewIdx = (jfaViewIdx + 1) % jfaViewNames.length;
+      if (inp.pressed.square) {
+        if (jfaPaused) {
+          jfaPaused = false;
+          initJfaSeeds();
+        } else {
+          jfaPaused = true;
+        }
+      }
+
+      // Steer hero seed #0 smoothly with Left Stick
+      jfaSeedPos[0] = Math.max(0.04, Math.min(0.96, jfaSeedPos[0]! + inp.lx * dt * 0.45));
+      jfaSeedPos[1] = Math.max(0.06, Math.min(0.94, jfaSeedPos[1]! + inp.ly * dt * 0.45));
+
+      if (!jfaPaused) {
+        jfaTime = (jfaTime + dt) % 1000;
+        for (let i = 1; i < JFA_SEEDS; i++) {
+          let x = jfaSeedPos[i * 2]! + jfaSeedVel[i * 2]! * dt;
+          let y = jfaSeedPos[i * 2 + 1]! + jfaSeedVel[i * 2 + 1]! * dt;
+          if (x < 0.04 || x > 0.96) {
+            jfaSeedVel[i * 2] = -jfaSeedVel[i * 2]!;
+            x = Math.max(0.04, Math.min(0.96, x));
+          }
+          if (y < 0.06 || y > 0.94) {
+            jfaSeedVel[i * 2 + 1] = -jfaSeedVel[i * 2 + 1]!;
+            y = Math.max(0.06, Math.min(0.94, y));
+          }
+          jfaSeedPos[i * 2] = x;
+          jfaSeedPos[i * 2 + 1] = y;
+        }
+      }
+
+      // Build 28 seed quads (~1.6x1.6 texels in 256x256 RTT)
+      const halfNdc = 1.6 / JFA_RES;
+      let ptr = 0;
+      for (let i = 0; i < JFA_SEEDS; i++) {
+        const sx = jfaSeedPos[i * 2]!;
+        const sy = jfaSeedPos[i * 2 + 1]!;
+        const sid = i === 0 ? 0.015 : (i + 0.5) / JFA_SEEDS;
+        const cx = sx * 2.0 - 1.0;
+        const cy = 1.0 - sy * 2.0;
+        const x0 = cx - halfNdc;
+        const x1 = cx + halfNdc;
+        const y0 = cy - halfNdc;
+        const y1 = cy + halfNdc;
+        const corners = [
+          [x0, y0], [x1, y0], [x1, y1],
+          [x0, y0], [x1, y1], [x0, y1],
+        ];
+        for (let v = 0; v < 6; v++) {
+          const c = corners[v]!;
+          jfaQuadVerts[ptr++] = c[0]!;
+          jfaQuadVerts[ptr++] = c[1]!;
+          jfaQuadVerts[ptr++] = sx;
+          jfaQuadVerts[ptr++] = sy;
+          jfaQuadVerts[ptr++] = sid;
+        }
+      }
+      jfaSeedVb.update(jfaQuadVerts);
+
+      root.beginFrame([0.04, 0.04, 0.08, 1.0]);
+
+      // Pass 0: Rasterize 28 seed coordinates into RTT_A (256x256)
+      root.beginRenderTarget(jfaRtA, { clearColor: [0, 0, 0, 0], clearDepth: false });
+      jfaSeedPipe
+        .withVertexLayout(jfaSeedLayout, jfaSeedVb)
+        .withState({ depthTest: false, depthWrite: false, cullMode: 'none' })
+        .drawVertices(JFA_SEEDS * 6);
+      root.endRenderTarget();
+
+      // Passes 1..8: Ping-Pong JFA (128, 64, 32, 16, 8, 4, 2, 1)
+      let srcRt = jfaRtA;
+      let dstRt = jfaRtB;
+      for (let p = 0; p < jfaSteps.length; p++) {
+        jfaStepU.patch({ stepUv: jfaSteps[p]! / JFA_RES, aspect: ASPECT });
+        root.beginRenderTarget(dstRt, { clearDepth: false });
+        jfaStepPipe.withUniforms({ fp: jfaStepU }).withTexture(srcRt.texture, 0).draw(3);
+        root.endRenderTarget();
+        const tmp = srcRt;
+        srcRt = dstRt;
+        dstRt = tmp;
+      }
+
+      // Final Pass: Vivid 1080p Voronoi + SDF Distance Contours
+      jfaDispU.patch({
+        aspect: ASPECT,
+        time: jfaTime,
+        viewMode: jfaViewIdx,
+        texelSize: 1.0 / JFA_RES,
+      });
+      jfaDisplayPipe.withUniforms({ fp: jfaDispU }).withTexture(srcRt.texture, 0).draw(3);
+
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 34. simple/liquid-glass — 2-Pass Offscreen RTT Chromatic Liquid Glass
+  // -------------------------------------------------------------------------
+  const glassBgPipe = root.createRenderPipeline('glass_bg');
+  const glassLensPipe = root.createRenderPipeline('glass_lens');
+  const glassBgRt = root.createRenderTarget(960, 540, { withDepth: false, linear: true });
+
+  const glassBgU = root.createUniform({
+    time: 0,
+    aspect: ASPECT,
+    bgMode: 0,
+    pad0: 0,
+  });
+  const glassLensU = root.createUniform({
+    lensPos: d.vec2f(0.52, 0.54),
+    aspect: ASPECT,
+    cornerRadius: 0.118,
+    halfSize: d.vec2f(0.27, 0.118),
+    refractStrength: 0.085,
+    chromaStrength: 0.022,
+    tintStrength: 0.12,
+    pad0: 0,
+    pad1: 0,
+    pad2: 0,
+  });
+
+  const glassShapeNames = ['PILL', 'DROPLET', 'ROUND BOX'] as const;
+  const glassBgNames = ['PLUM GALLERY', 'CHECKER', 'VAPOR GRID'] as const;
+  let glassShapeIdx = 0;
+  let glassBgIdx = 0;
+  let glassTime = 0;
+  let glassX = 0.52;
+  let glassY = 0.54;
+  let glassUserMoved = false;
+
+  const liquidGlassExample: RunningExample = {
+    id: 'liquid-glass',
+    shortName: '34 Glass',
+    title: 'Liquid Glass Lens (simple/liquid-glass)',
+    officialPath: 'simple/liquid-glass',
+    pipelineBadge: 'RSX 2-PASS GLASS',
+    description: '2-pass RTT SDF refraction, RGB chromatic dispersion & Fresnel',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => glassLensPipe.info,
+    getStatusLine: () =>
+      `RTT 540p | ${glassShapeNames[glassShapeIdx]!} | ${glassBgNames[glassBgIdx]!}`,
+    getControlsHint: '[L-Stick] Glide Lens  [X] Shape  [SQR] Backdrop',
+    stepAndRender(inp) {
+      const dt = Math.min(inp.dt, 0.04);
+      glassTime = (glassTime + dt) % 1000;
+      if (inp.pressed.cross) glassShapeIdx = (glassShapeIdx + 1) % glassShapeNames.length;
+      if (inp.pressed.square) glassBgIdx = (glassBgIdx + 1) % glassBgNames.length;
+
+      if (Math.abs(inp.lx) > 0.01 || Math.abs(inp.ly) > 0.01) {
+        glassUserMoved = true;
+        glassX = Math.max(0.14, Math.min(0.86, glassX + inp.lx * dt * 0.45));
+        glassY = Math.max(0.16, Math.min(0.84, glassY + inp.ly * dt * 0.45));
+      } else if (!glassUserMoved) {
+        glassX = 0.50 + Math.sin(glassTime * 0.55) * 0.12;
+        glassY = 0.53 + Math.cos(glassTime * 0.72) * 0.08;
+      }
+
+      glassBgU.patch({ time: glassTime, aspect: ASPECT, bgMode: glassBgIdx });
+      const dropR = 0.195 + Math.sin(glassTime * 2.2) * 0.008;
+      const lensHalf =
+        glassShapeIdx === 0
+          ? d.vec2f(0.27, 0.118)
+          : glassShapeIdx === 1
+            ? d.vec2f(dropR, dropR)
+            : d.vec2f(0.23, 0.165);
+      const lensRad = glassShapeIdx === 0 ? 0.118 : glassShapeIdx === 1 ? dropR : 0.048;
+      glassLensU.patch({
+        lensPos: d.vec2f(glassX, glassY),
+        aspect: ASPECT,
+        halfSize: lensHalf,
+        cornerRadius: lensRad,
+      });
+
+      root.beginFrame([0.04, 0.04, 0.08, 1.0]);
+
+      // Pass 1: Render rich high-contrast colorful backdrop into 1280x720 RTT
+      root.beginRenderTarget(glassBgRt, { clearDepth: false });
+      glassBgPipe.withUniforms({ fp: glassBgU }).draw(3);
+      root.endRenderTarget();
+
+      // Pass 2: Floating refractive chromatic Liquid Glass lens at native 1080p
+      glassLensPipe
+        .withUniforms({ fp: glassLensU })
+        .withTexture(glassBgRt.texture, 0)
+        .draw(3);
+
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -3617,5 +4265,9 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     sortExample,
     slime3dExample,
     meshSkinningExample,
+    pointLightShadowExample,
+    radianceCascadesExample,
+    jumpFloodVoronoiExample,
+    liquidGlassExample,
   ];
 }

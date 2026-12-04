@@ -466,6 +466,48 @@ static JSValue js_end_render_target(JSContext *ctx, JSValueConst this_val, int a
   return JS_UNDEFINED;
 }
 
+/* __tgpu.createCubeRenderTarget(size, withDepth?, linear?) -> { cubeRtId, texId } | null */
+static JSValue js_create_cube_render_target(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 1) return JS_NULL;
+  uint32_t sz = 0;
+  if (JS_ToUint32(ctx, &sz, argv[0]) != 0 || sz == 0) return JS_NULL;
+  bool with_depth = argc >= 2 ? (JS_ToBool(ctx, argv[1]) != 0) : true;
+  bool linear = argc >= 3 ? (JS_ToBool(ctx, argv[2]) != 0) : false;
+  uint32_t tex_id = 0;
+  uint32_t cube_rt_id = tgpu_rsx_create_cube_render_target(g_rsx, sz, with_depth, linear, &tex_id);
+  if (cube_rt_id == 0) return JS_NULL;
+  JSValue obj = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, obj, "cubeRtId", JS_NewUint32(ctx, cube_rt_id));
+  JS_SetPropertyStr(ctx, obj, "texId", JS_NewUint32(ctx, tex_id));
+  return obj;
+}
+
+/* __tgpu.beginCubeRenderTargetFace(cubeRtId, face, clearArgb, clearColor, clearDepth) */
+static JSValue js_begin_cube_render_target_face(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_UNDEFINED;
+  uint32_t cube_rt_id = 0, face = 0, argb = 0xFFFFFFFFu;
+  JS_ToUint32(ctx, &cube_rt_id, argv[0]);
+  JS_ToUint32(ctx, &face, argv[1]);
+  if (argc >= 3) JS_ToUint32(ctx, &argb, argv[2]);
+  bool cc = argc >= 4 ? (JS_ToBool(ctx, argv[3]) != 0) : true;
+  bool cd = argc >= 5 ? (JS_ToBool(ctx, argv[4]) != 0) : true;
+  tgpu_rsx_begin_cube_render_target_face(g_rsx, cube_rt_id, face, argb, cc, cd);
+  return JS_UNDEFINED;
+}
+
+/* __tgpu.endCubeRenderTargetFace(cubeRtId, face) */
+static JSValue js_end_cube_render_target_face(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_UNDEFINED;
+  uint32_t cube_rt_id = 0, face = 0;
+  JS_ToUint32(ctx, &cube_rt_id, argv[0]);
+  JS_ToUint32(ctx, &face, argv[1]);
+  tgpu_rsx_end_cube_render_target_face(g_rsx, cube_rt_id, face);
+  return JS_UNDEFINED;
+}
+
 /* __tgpu.clear(argb, clearColor, clearDepth, clearStencil, stencilVal?) */
 static JSValue js_clear(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -813,6 +855,9 @@ bool tgpu_js_install(JSContext *ctx, tgpu_rsx *rsx, tgpu_spu *spu) {
   JS_SetPropertyStr(ctx, mod, "createRenderTarget", JS_NewCFunction(ctx, js_create_render_target, "createRenderTarget", 4));
   JS_SetPropertyStr(ctx, mod, "beginRenderTarget", JS_NewCFunction(ctx, js_begin_render_target, "beginRenderTarget", 6));
   JS_SetPropertyStr(ctx, mod, "endRenderTarget", JS_NewCFunction(ctx, js_end_render_target, "endRenderTarget", 0));
+  JS_SetPropertyStr(ctx, mod, "createCubeRenderTarget", JS_NewCFunction(ctx, js_create_cube_render_target, "createCubeRenderTarget", 3));
+  JS_SetPropertyStr(ctx, mod, "beginCubeRenderTargetFace", JS_NewCFunction(ctx, js_begin_cube_render_target_face, "beginCubeRenderTargetFace", 5));
+  JS_SetPropertyStr(ctx, mod, "endCubeRenderTargetFace", JS_NewCFunction(ctx, js_end_cube_render_target_face, "endCubeRenderTargetFace", 2));
   JS_SetPropertyStr(ctx, mod, "clear", JS_NewCFunction(ctx, js_clear, "clear", 5));
   JS_SetPropertyStr(ctx, mod, "bindTexture", JS_NewCFunction(ctx, js_bind_texture, "bindTexture", 3));
   JS_SetPropertyStr(ctx, mod, "setState", JS_NewCFunction(ctx, js_set_state, "setState", 1));

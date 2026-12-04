@@ -17,8 +17,8 @@ import { EXAMPLE_CATALOG } from '../examples/catalog.ts';
 const ROOT = resolve(import.meta.dir, '..');
 
 describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compiler', () => {
-  test('transpiles and compiles all 30 official TypeGPU examples cleanly', () => {
-    expect(EXAMPLE_CATALOG.length).toBe(30);
+  test('transpiles and compiles all 34 official TypeGPU examples cleanly', () => {
+    expect(EXAMPLE_CATALOG.length).toBe(34);
 
     for (const ex of EXAMPLE_CATALOG) {
       for (const rp of ex.renderPipelines) {
@@ -841,6 +841,80 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
       const tex3d = root.createTexture3D(32, 32, 32, new Uint8Array(32 * 32 * 32 * 4), { linear: true });
       expect(volBuf.uploadToTexture3D(tex3d, 32, 32, 32, 'f32-plasma')).toBe(true);
       expect(uploadCall).toEqual({ bufId: 7, texId: 9, w: 32, h: 32, d: 32, mode: 1 });
+    } finally {
+      globalThis.__tgpu = prevBridge;
+    }
+  });
+
+  test('M2.6 Cube RenderTarget API, higher RSX multi-pass caps & 4 multi-pass shaders', () => {
+    // Verify native RSX multi-pass caps in rsx_tgpu.h
+    const rsxH = readFileSync(join(ROOT, 'native/ps3/rsx_tgpu.h'), 'utf8');
+    expect(rsxH).toContain('#define TGPU_MAX_USER_RTTS      16u');
+    expect(rsxH).toContain('#define TGPU_MAX_CMDS           256u');
+    expect(rsxH).toContain('#define TGPU_MAX_TEXTURES       64u');
+    expect(rsxH).toContain('tgpu_rsx_create_cube_render_target');
+
+    // Verify M2.6 examples compile with expected hardware features & concise HUD descriptions
+    const m26Ids = ['point-light-shadow', 'radiance-cascades', 'jump-flood-voronoi', 'liquid-glass'];
+    for (const id of m26Ids) {
+      const entry = EXAMPLE_CATALOG.find((e) => e.id === id)!;
+      expect(entry).toBeDefined();
+      expect(entry.description.length).toBeLessThanOrEqual(64);
+    }
+
+    // Point-light shadow main shader must sample hardware CUBE texture
+    const plsSrc = readFileSync(join(ROOT, 'examples/shaders/point-light-shadow.tgpu.ts'), 'utf8');
+    const plsStages = transpileTgslToWgsl(plsSrc, {
+      vertexEntry: 'pointShadowMainVert',
+      fragmentEntry: 'pointShadowMainFrag',
+    });
+    const plsFp = compileWgslToNv40(parseWgsl(plsStages.fragmentWgsl!), 'fragment');
+    expect(plsFp.asm).toContain('texture[0], CUBE;');
+    expect(plsFp.asm).not.toContain('SUBC ');
+    expect(plsFp.instructionCount).toBeLessThan(1000);
+
+    // Radiance Cascades C0 merge shader must emit NV40 hardware LOOP + dual texture2D fetches
+    const rcSrc = readFileSync(join(ROOT, 'examples/shaders/radiance-cascades.tgpu.ts'), 'utf8');
+    const rcStages = transpileTgslToWgsl(rcSrc, {
+      vertexEntry: 'fullscreenVert',
+      fragmentEntry: 'rcCascadeLoFrag',
+    });
+    const rcFp = compileWgslToNv40(parseWgsl(rcStages.fragmentWgsl!), 'fragment', { maxLoopSteps: 16 });
+    expect(rcFp.hasLoops).toBe(true);
+    expect(rcFp.asm).toContain('texture[0], 2D;');
+    expect(rcFp.asm).toContain('texture[1], 2D;');
+    expect(rcFp.instructionCount).toBeLessThan(1000);
+
+    // Test PocketTgpuRoot Cube RenderTarget runtime API against mock native bridge
+    const prevBridge = globalThis.__tgpu;
+    const calls: string[] = [];
+    globalThis.__tgpu = {
+      createCubeRenderTarget(size: number, withDepth: boolean, linear: boolean) {
+        calls.push(`create:${size}:${withDepth}:${linear}`);
+        return { cubeRtId: 3, texId: 19 };
+      },
+      beginCubeRenderTargetFace(cubeRtId: number, face: number, clearArgb: number, cc: boolean, cd: boolean) {
+        calls.push(`begin:${cubeRtId}:${face}:${clearArgb.toString(16)}:${cc}:${cd}`);
+      },
+      endCubeRenderTargetFace(cubeRtId: number, face: number) {
+        calls.push(`end:${cubeRtId}:${face}`);
+      },
+    } as unknown as typeof globalThis.__tgpu;
+
+    try {
+      const root = new PocketTgpuRoot(() => new Uint8Array(0));
+      const cubeRt = root.createCubeRenderTarget(128, { withDepth: true, linear: false });
+      expect(cubeRt.cubeRtId).toBe(3);
+      expect(cubeRt.size).toBe(128);
+      expect(cubeRt.texture.id).toBe(19);
+      expect(cubeRt.texture.isCube).toBe(true);
+      root.beginCubeRenderTargetFace(cubeRt, 4, { clearColor: [1, 1, 1, 1], clearDepth: true });
+      root.endCubeRenderTargetFace(cubeRt, 4);
+      expect(calls).toEqual([
+        'create:128:true:false',
+        'begin:3:4:ffffffff:true:true',
+        'end:3:4',
+      ]);
     } finally {
       globalThis.__tgpu = prevBridge;
     }

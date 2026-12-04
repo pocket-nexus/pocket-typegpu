@@ -1,5 +1,5 @@
 /**
- * Catalog of 26 Official TypeGPU Examples Ported to pocket-typegpu (M2.4 Universal 6xSPU).
+ * Catalog of 34 Official TypeGPU Examples Ported to pocket-typegpu (M2.6 Multi-Pass 3D/GI).
  *
  * Every example points to a real `'use gpu'` TypeScript shader module (`examples/shaders/*.tgpu.ts`)
  * transpiled at build time: TS ('use gpu') -> WGSL -> RSX NV40 (.vpo/.fpo) & Cell 6xSPU C99 ELF.
@@ -605,6 +605,142 @@ export const EXAMPLE_CATALOG: ExampleCatalogEntry[] = [
       hasVertex: true, hasFragment: true, hasCompute: false,
       hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
       estimatedFragmentOps: 92, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'point-light-shadow',
+    title: 'Point Light Cube Shadow',
+    officialPath: 'rendering/point-light-shadow',
+    category: 'rendering',
+    description: '6-face 128x128 RSX Cube RTT shadow map + 360-deg room lighting',
+    pipelineLabel: 'RSX 6-FACE CUBE RTT',
+    defaultScale: '720p',
+    renderPipelines: [
+      {
+        id: 'point_shadow_depth',
+        shaderFile: 'examples/shaders/point-light-shadow.tgpu.ts',
+        vertexEntry: 'pointShadowDepthVert',
+        fragmentEntry: 'pointShadowDepthFrag',
+      },
+      {
+        id: 'point_shadow_main',
+        shaderFile: 'examples/shaders/point-light-shadow.tgpu.ts',
+        vertexEntry: 'pointShadowMainVert',
+        fragmentEntry: 'pointShadowMainFrag',
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 150, usesStorageBuffers: false, usesTextures: true,
+    },
+  },
+  {
+    id: 'radiance-cascades',
+    title: '2D Radiance Cascades GI',
+    officialPath: 'rendering/radiance-cascades',
+    category: 'rendering',
+    description: '4-pass RSX offscreen RTT multi-cascade 2D Global Illumination',
+    pipelineLabel: 'RSX 4-PASS GI RTT',
+    defaultScale: '1080p',
+    renderPipelines: [
+      {
+        id: 'rc_scene',
+        shaderFile: 'examples/shaders/radiance-cascades.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'rcSceneFrag',
+      },
+      {
+        id: 'rc_cascade_hi',
+        shaderFile: 'examples/shaders/radiance-cascades.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'rcCascadeHiFrag',
+        maxLoopSteps: 16,
+      },
+      {
+        id: 'rc_cascade_lo',
+        shaderFile: 'examples/shaders/radiance-cascades.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'rcCascadeLoFrag',
+        maxLoopSteps: 16,
+      },
+      {
+        id: 'rc_display',
+        shaderFile: 'examples/shaders/radiance-cascades.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'rcDisplayFrag',
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: true, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 260, usesStorageBuffers: false, usesTextures: true,
+    },
+  },
+  {
+    id: 'jump-flood-voronoi',
+    title: 'Jump Flood Voronoi SDF',
+    officialPath: 'algorithms/jump-flood-voronoi',
+    category: 'algorithms',
+    description: '8-pass RSX ping-pong JFA Voronoi mosaic & Euclidean SDF rings',
+    pipelineLabel: 'RSX 8-PASS JFA RTT',
+    defaultScale: '1080p',
+    renderPipelines: [
+      {
+        id: 'jfa_seed',
+        shaderFile: 'examples/shaders/jump-flood-voronoi.tgpu.ts',
+        vertexEntry: 'jfaSeedVert',
+        fragmentEntry: 'jfaSeedFrag',
+      },
+      {
+        id: 'jfa_step',
+        shaderFile: 'examples/shaders/jump-flood-voronoi.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'jfaStepFrag',
+      },
+      {
+        id: 'jfa_display',
+        shaderFile: 'examples/shaders/jump-flood-voronoi.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'jfaDisplayFrag',
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 180, usesStorageBuffers: false, usesTextures: true,
+    },
+  },
+  {
+    id: 'liquid-glass',
+    title: 'Refractive Liquid Glass',
+    officialPath: 'simple/liquid-glass',
+    category: 'simple',
+    description: '2-pass RTT SDF refraction, RGB chromatic dispersion & Fresnel',
+    pipelineLabel: 'RSX 2-PASS GLASS',
+    defaultScale: '1080p',
+    renderPipelines: [
+      {
+        id: 'glass_bg',
+        shaderFile: 'examples/shaders/liquid-glass.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'glassBgFrag',
+      },
+      {
+        id: 'glass_lens',
+        shaderFile: 'examples/shaders/liquid-glass.tgpu.ts',
+        vertexEntry: 'fullscreenVert',
+        fragmentEntry: 'glassLensFrag',
+      },
+    ],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 195, usesStorageBuffers: false, usesTextures: true,
     },
   },
 ];

@@ -2,13 +2,21 @@
 
 > **Bring [TypeGPU](https://docs.swmansion.com/TypeGPU/) (`'use gpu'` TypeScript shaders & compute) to consoles and handhelds with no browser and no WebGPU/wgpu — starting on real PlayStation 3 hardware (RSX NV40 + Cell 6×SPU).**
 
-Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **30 ported official TypeGPU examples live at 1080p HDMI output** (Phase 2.5 PS3 Ultimate Parity in progress — see [`ROADMAP.md`](ROADMAP.md)).
+Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **34 ported official TypeGPU examples live at 1080p HDMI output** (Phase 2.5 PS3 Ultimate Parity in progress — see [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
 ## Live PlayStation 3 Hardware Gallery (`1920×1080` HDMI Captures)
 
 All screenshots below are **real, unedited framebuffer captures** from a PlayStation 3 Slim (CECH-2512B, 4.81 CEX, RSX NV40 + 6× Cell SPU), compiled directly from [`examples/shaders/*.tgpu.ts`](examples/shaders/) with zero hand-written WGSL or assembly:
+
+| `rendering/radiance-cascades` (**30 FPS @ 1080p**, 4-Pass 2D GI RTT) | `simple/liquid-glass` (**30 FPS @ 1080p**, 2-Pass Chromatic Refraction) |
+|---|---|
+| ![Radiance Cascades 2D GI on PS3](docs/images/32-radiance-cascades.jpg) | ![Liquid Glass Lens on PS3](docs/images/34-liquid-glass.jpg) |
+
+| `algorithms/jump-flood-voronoi` (**26 FPS @ 1080p**, 8-Pass GPU JFA) | `rendering/point-light-shadow` (**12 FPS @ 720p**, 6-Face 360° Cube RTT) |
+|---|---|
+| ![Jump Flood Voronoi on PS3](docs/images/33-jfa-voronoi.jpg) | ![6-Face Point Light Shadow on PS3](docs/images/31-point-shadow.jpg) |
 
 | `simulation/fluid-with-atomics` (**6×SPU `0.37 ms`**, Live LL/SC `1536` Atomics) | `algorithms/sort` (**6×SPU `0.06 ms`**, `SORTED OK (512)` `buffer.read()`) |
 |---|---|
@@ -130,6 +138,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full multi-target hardw
 | 28 | [`algorithms/sort`](examples/shaders/sort.tgpu.ts) | **Cell 6×SPU Atomic Histogram + LS Scan + Scatter** (3 kernels) + RSX (`234i`) | `1080p` | **30 FPS**, **6×SPU `0.06 ms`**, **`SORTED OK (512)`** |
 | 29 | [`simulation/slime-mold-3d`](examples/shaders/slime-mold-3d.tgpu.ts) | **Cell 6×SPU 3D Physarum** → Morton-3D RSX `32³` `3D` Tex (`127i` `LOOP`) | `720p→1080p` | **30 FPS** (`33.4 ms`), **6×SPU `2.14 ms`** |
 | 30 | [`simple/mesh-skinning`](examples/shaders/mesh-skinning.tgpu.ts) | VP `67i/10r` (4-Bone `array<mat4x4f, 4>` LBS) · FP `168i/23r` | `1080p` | **43 FPS** (`23.4 ms`) |
+| 31 | [`rendering/point-light-shadow`](examples/shaders/point-light-shadow.tgpu.ts) | 6-Face `128×128` Cube RTT (`23i`/`18i`) + Room (`29i`/`155i` `CUBE`) | `720p→1080p` | **12 FPS** (`82.5 ms`) |
+| 32 | [`rendering/radiance-cascades`](examples/shaders/radiance-cascades.tgpu.ts) | 4-Pass GI RTT: Scene (`378i`) + Hi (`96i`) + Lo (`183i`) + Display (`108i`) | `1080p` | **30 FPS** (`33.4 ms`) |
+| 33 | [`algorithms/jump-flood-voronoi`](examples/shaders/jump-flood-voronoi.tgpu.ts) | 8-Pass Ping-Pong JFA RTT (`128..1`, `184i`) + Display (`169i`) | `1080p` | **26 FPS** (`39.1 ms`) |
+| 34 | [`simple/liquid-glass`](examples/shaders/liquid-glass.tgpu.ts) | 2-Pass RTT: Backdrop (`466i`) + Chromatic SDF Glass Lens (`274i`) | `1080p` | **30 FPS** (`33.3 ms`) |
 
 ---
 
@@ -160,10 +172,10 @@ pocket-typegpu/
 │       ├── runtime/                 # TypeGPU-compatible JS runtime shim (QuickJS)
 │       └── cli.ts                   # End-to-end shader compiler & target auditor
 ├── examples/
-│   ├── shaders/*.tgpu.ts            # 30 official TypeGPU examples in 'use gpu' TS
+│   ├── shaders/*.tgpu.ts            # 34 official TypeGPU examples in 'use gpu' TS
 │   ├── mesh3d.ts                    # Procedural 3D meshes & mat4/cubemap builders
 │   ├── catalog.ts                   # Example pipeline & feature manifest
-│   └── runners.ts                   # Interactive DualShock 3 runners for all 30 demos
+│   └── runners.ts                   # Interactive DualShock 3 runners for all 34 demos
 ├── native/ps3/                      # Standalone PS3 Homebrew (TGPU00001)
 │   ├── rsx_tgpu.{h,c}               # Dynamic RSX NV40 pipeline + multi-res RTT engine
 │   ├── tgpu_spu.{h,c}               # Cell 6xSPU compute pool host controller
@@ -188,7 +200,7 @@ Requires [Bun](https://bun.sh), Docker (`hldtux/ps3dev:latest` for `cgcomp`/`ppu
 # 1. Run compiler & multi-target unit tests
 bun test
 
-# 2. Transpile all 30 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
+# 2. Transpile all 34 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
 bun run compile:shaders
 
 # 3. Inspect PS3 / Vita / 3DS / PSP compatibility matrix
@@ -203,7 +215,7 @@ PS3_IP=192.168.8.143 bun run deploy:ps3
 ```
 
 ### DualShock 3 Controls
-- **`L1 / R1`**: Switch between all 30 official TypeGPU examples
+- **`L1 / R1`**: Switch between all 34 official TypeGPU examples
 - **`○` (Circle)**: Cycle live render scale (`1080p` / `720p` / `540p` / `360p` → 1080p RSX upscale)
 - **`SELECT`**: Toggle 3× Retina telemetry HUD
 - **`× / □ / △ / D-Pad / Sticks`**: Per-example live controls (drag Jelly Slider spring physics, swap Vaporrave `tgpu.slot` Circles/Grid, cycle Boids presets & palettes, paint live cells in Game of Life, orbit Ray Marching / Phong / Clouds, switch Physarum Slime Mold colonies)

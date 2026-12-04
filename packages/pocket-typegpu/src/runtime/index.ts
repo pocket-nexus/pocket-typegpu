@@ -137,6 +137,19 @@ interface NativeTgpuBridge {
     stencilVal?: number,
   ): void;
   endRenderTarget(): void;
+  createCubeRenderTarget(
+    size: number,
+    withDepth?: boolean,
+    linear?: boolean,
+  ): { cubeRtId: number; texId: number } | null;
+  beginCubeRenderTargetFace(
+    cubeRtId: number,
+    face: number,
+    clearArgb: number,
+    clearColor: boolean,
+    clearDepth: boolean,
+  ): void;
+  endCubeRenderTargetFace(cubeRtId: number, face: number): void;
   clear(
     argb: number,
     clearColor: boolean,
@@ -325,6 +338,13 @@ export interface PocketTgpuRenderTarget {
   readonly height: number;
   readonly withDepth: boolean;
   readonly texture: PocketTgpuTexture;
+}
+
+export interface PocketTgpuCubeRenderTarget {
+  readonly cubeRtId: number;
+  readonly size: number;
+  readonly withDepth: boolean;
+  readonly texture: PocketTgpuCubeTexture;
 }
 
 export type BindGroupLayoutEntry =
@@ -1132,6 +1152,38 @@ export class PocketTgpuRoot {
     };
   }
 
+  createCubeRenderTarget(
+    size: number,
+    opts?: { withDepth?: boolean; linear?: boolean },
+  ): PocketTgpuCubeRenderTarget {
+    const n = getNative();
+    const withDepth = opts?.withDepth ?? true;
+    const linear = opts?.linear ?? false;
+    const res = n.createCubeRenderTarget(size, withDepth, linear);
+    if (!res) {
+      throw new Error(`pocket-typegpu: failed to allocate ${size}x${size} 6-face Cube RenderTarget`);
+    }
+    const tex: PocketTgpuCubeTexture = {
+      id: res.texId,
+      size,
+      width: size,
+      height: size,
+      isCube: true,
+      uploadFaces() {
+        throw new Error('uploadFaces is not supported on CubeRenderTarget texture');
+      },
+      syncFromU32Buffer() {
+        throw new Error('syncFromU32Buffer is not supported on CubeRenderTarget texture');
+      },
+    };
+    return {
+      cubeRtId: res.cubeRtId,
+      size,
+      withDepth,
+      texture: tex,
+    };
+  }
+
   createRenderPipeline(
     pipelineId: string,
     defaultState?: PipelineStateOptions,
@@ -1229,6 +1281,29 @@ export class PocketTgpuRoot {
 
   endRenderTarget(): void {
     getNative().endRenderTarget();
+  }
+
+  beginCubeRenderTargetFace(
+    cubeRt: PocketTgpuCubeRenderTarget,
+    face: number,
+    opts?: {
+      clearColor?: [number, number, number, number];
+      clearDepth?: boolean;
+    },
+  ): void {
+    const hasColor = opts?.clearColor !== undefined;
+    const argb = hasColor ? packArgbHex(opts!.clearColor!) : 0xffffffff;
+    getNative().beginCubeRenderTargetFace(
+      cubeRt.cubeRtId,
+      face,
+      argb,
+      hasColor,
+      opts?.clearDepth ?? cubeRt.withDepth,
+    );
+  }
+
+  endCubeRenderTargetFace(cubeRt: PocketTgpuCubeRenderTarget, face: number): void {
+    getNative().endCubeRenderTargetFace(cubeRt.cubeRtId, face);
   }
 
   endFrame(): void {
