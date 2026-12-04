@@ -1,5 +1,5 @@
 /**
- * Live interactive runners for all 19 ported Official TypeGPU Examples on PS3 (M2.2).
+ * Live interactive runners for all 22 ported Official TypeGPU Examples on PS3 (M2.3).
  */
 
 import {
@@ -7,6 +7,7 @@ import {
   type CompiledPipelineInfo,
   type PocketTgpuCubeTexture,
   type PocketTgpuRoot,
+  type PocketTgpuTexture,
   type RenderScaleName,
   type VertexLayoutDescriptor,
 } from '../packages/pocket-typegpu/src/runtime/index.ts';
@@ -20,6 +21,8 @@ import {
   buildSphereMesh,
   buildStencilShape,
   buildTorusMesh,
+  generateTriplanarMaterial,
+  generateVoxelSculpture,
   mat3NormalMatrix,
   mat3UpperLeft,
   mat4Identity,
@@ -1789,6 +1792,375 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // -------------------------------------------------------------------------
+  // 20. rendering/box-raytracing — 7x7x7 Translucent Voxel Grid via RSX 3D Texture
+  // -------------------------------------------------------------------------
+  const boxRayPipe = root.createRenderPipeline('box_raytracing');
+  const voxelNames = ['RAINBOW PRISM', 'HOLLOW LATTICE', 'CORE CRYSTAL'] as const;
+  const packVoxelData = (preset: 0 | 1 | 2): Uint8Array => {
+    const items = generateVoxelSculpture(preset);
+    const out = new Uint8Array(8 * 8 * 8 * 4);
+    let idx = 0;
+    for (let z = 0; z < 7; z++) {
+      for (let y = 0; y < 7; y++) {
+        for (let x = 0; x < 7; x++) {
+          const item = items[idx++]!;
+          const off = ((z * 8 + y) * 8 + x) * 4;
+          out[off] = Math.round(item.r * 255);
+          out[off + 1] = Math.round(item.g * 255);
+          out[off + 2] = Math.round(item.b * 255);
+          out[off + 3] = item.isActive ? 255 : 0;
+        }
+      }
+    }
+    return out;
+  };
+  const voxelDataTex = root.createStorageDataTexture({
+    size: [7, 7, 7],
+    items: generateVoxelSculpture(0),
+    packRgba: (item, out, off) => {
+      out[off] = Math.round(item.r * 255);
+      out[off + 1] = Math.round(item.g * 255);
+      out[off + 2] = Math.round(item.b * 255);
+      out[off + 3] = item.isActive ? 255 : 0;
+    },
+    linear: false,
+    repeat: false,
+  });
+  const voxelBindLayout = root.createBindGroupLayout({
+    voxelTex: { texture: '3d', unit: 0 },
+  });
+  const voxelBindGroup = root.createBindGroup(voxelBindLayout, {
+    voxelTex: voxelDataTex.texture,
+  });
+  const boxRayU = root.createUniform({
+    camPos: d.vec3f(12, 8, 12),
+    aspect: ASPECT,
+    camRight: d.vec3f(1, 0, 0),
+    density: 0.72,
+    camUp: d.vec3f(0, 1, 0),
+    solidMode: 0.0,
+    camFwd: d.vec3f(0, 0, -1),
+    time: 0.0,
+  });
+
+  let brTime = 0;
+  let brYaw = 0.68;
+  let brPitch = 0.34;
+  let brSculpture = 0;
+  let brSolidMode = 0;
+
+  const boxRaytracingExample: RunningExample = {
+    id: 'box-raytracing',
+    shortName: '20 Voxel',
+    title: 'Box Raytracing (rendering/box-raytracing)',
+    officialPath: 'rendering/box-raytracing',
+    pipelineBadge: 'RSX HW 3D TEX',
+    description: '7x7x7 translucent voxel grid via RSX 3D texture & 3D DDA loop',
+    defaultScale: '720p',
+    usesSpu: false,
+    getPipelineInfo: () => boxRayPipe.info,
+    getStatusLine: () =>
+      `${voxelNames[brSculpture]!} | ${brSolidMode ? 'SOLID' : 'GLASS'} | 8x8x8 3D`,
+    getControlsHint: '[L-Stick] Orbit  [X] Sculpture  [SQR] Glass / Solid',
+    stepAndRender(inp) {
+      brTime = (brTime + inp.dt) % 1000;
+      brYaw = (brYaw + inp.lx * inp.dt * 1.5 + (Math.abs(inp.lx) < 0.15 ? inp.dt * 0.38 : 0)) % (Math.PI * 2);
+      brPitch = Math.max(-0.95, Math.min(0.95, brPitch - inp.ly * inp.dt * 1.2));
+      if (inp.pressed.cross) {
+        brSculpture = (brSculpture + 1) % 3;
+        voxelDataTex.update(packVoxelData(brSculpture as 0 | 1 | 2));
+      }
+      if (inp.pressed.square) {
+        brSolidMode = 1 - brSolidMode;
+      }
+
+      const dist = 14.2;
+      const targetX = 3.5;
+      const targetY = 4.0;
+      const targetZ = 3.5;
+      const cx = targetX + dist * Math.sin(brYaw) * Math.cos(brPitch);
+      const cy = targetY + dist * Math.sin(brPitch);
+      const cz = targetZ + dist * Math.cos(brYaw) * Math.cos(brPitch);
+
+      // Camera basis vectors looking at [3.5, 3.5, 3.5]
+      let fx = targetX - cx;
+      let fy = targetY - cy;
+      let fz = targetZ - cz;
+      const flen = Math.hypot(fx, fy, fz) || 1;
+      fx /= flen; fy /= flen; fz /= flen;
+
+      let rx = -fz;
+      let ry = 0;
+      let rz = fx;
+      const rlen = Math.hypot(rx, ry, rz) || 1;
+      rx /= rlen; rz /= rlen;
+
+      const ux = ry * fz - rz * fy;
+      const uy = rz * fx - rx * fz;
+      const uz = rx * fy - ry * fx;
+
+      boxRayU.patch({
+        camPos: d.vec3f(cx, cy, cz),
+        aspect: ASPECT,
+        camRight: d.vec3f(rx, ry, rz),
+        density: 0.72,
+        camUp: d.vec3f(ux, uy, uz),
+        solidMode: brSolidMode,
+        camFwd: d.vec3f(fx, fy, fz),
+        time: brTime,
+      });
+
+      root.beginFrame([0.03, 0.04, 0.08, 1.0]);
+      boxRayPipe
+        .withUniforms({ fp: boxRayU })
+        .withBindGroup(voxelBindGroup)
+        .draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 21. rendering/triplanar-mapping — Seam-Free 3D Mesh Triplanar Texture Blending
+  // -------------------------------------------------------------------------
+  const tripPipe = root.createRenderPipeline('triplanar_mapping');
+  const triMatNames = ['STONE', 'TECH PCB', 'MARBLE'] as const;
+  const triScales = [1.18, 1.15, 0.92] as const;
+  const triBumps = [0.68, 0.62, 0.36] as const;
+
+  const triInitMat = generateTriplanarMaterial(0, 128);
+  const triAlbedoTex: PocketTgpuTexture = root.createTexture({
+    size: [128, 128],
+    linear: true,
+    repeat: true,
+    rgba: triInitMat.albedoRgba,
+  });
+  const triNormalTex: PocketTgpuTexture = root.createTexture({
+    size: [128, 128],
+    linear: true,
+    repeat: true,
+    rgba: triInitMat.normalRoughRgba,
+  });
+  const triMatCache: (ReturnType<typeof generateTriplanarMaterial> | null)[] = [triInitMat, null, null];
+  const triBindLayout = root.createBindGroupLayout({
+    albedoTex: { texture: '2d', unit: 0 },
+    normalTex: { texture: '2d', unit: 1 },
+  });
+  const triBindGroup = root.createBindGroup(triBindLayout, {
+    albedoTex: triAlbedoTex,
+    normalTex: triNormalTex,
+  });
+
+  const triVpU = root.createUniform({
+    mvp: mat4Identity(),
+    model: mat4Identity(),
+    normalMat: new Float32Array(9),
+  });
+  const triFpU = root.createUniform({
+    camPos: d.vec3f(0, 0.7, 4.2),
+    sharpness: 4.5,
+    lightDir: d.vec3f(0.58, 0.74, 0.52),
+    texScale: 0.68,
+    bumpStrength: 0.62,
+    showWeights: 0.0,
+    rimTint: d.vec2f(0.4, 0.8),
+  });
+
+  let tripTime = 0;
+  let triYaw = 0.52;
+  let triPitch = 0.24;
+  let triSharpness = 4.5;
+  let triMatIdx = 0;
+  let triMeshIdx = 0;
+  const triProj = mat4Perspective(Math.PI / 4, ASPECT, 0.1, 80.0);
+
+  const triplanarExample: RunningExample = {
+    id: 'triplanar-mapping',
+    shortName: '21 Tripln',
+    title: 'Triplanar (rendering/triplanar-mapping)',
+    officialPath: 'rendering/triplanar-mapping',
+    pipelineBadge: 'RSX 3D TRIPLANAR',
+    description: 'Seam-free X/Y/Z triplanar albedo & bump blending on 3D meshes',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => tripPipe.info,
+    getStatusLine: () =>
+      `${triMatNames[triMatIdx]!} | ${cmMeshes[triMeshIdx]!.name} | SHARP ${triSharpness.toFixed(1)}`,
+    getControlsHint: '[L-Stick] Orbit  [D-Pad U/D] Sharpness  [X] Mat  [SQR] Mesh',
+    stepAndRender(inp) {
+      tripTime = (tripTime + inp.dt) % 1000;
+      triYaw = (triYaw + inp.lx * inp.dt * 1.5 + (Math.abs(inp.lx) < 0.15 ? inp.dt * 0.28 : 0)) % (Math.PI * 2);
+      triPitch = Math.max(-0.9, Math.min(0.9, triPitch - inp.ly * inp.dt * 1.2));
+      if (inp.held.up || inp.pressed.up) triSharpness = Math.min(12.0, triSharpness + inp.dt * 4.0);
+      if (inp.held.down || inp.pressed.down) triSharpness = Math.max(1.0, triSharpness - inp.dt * 4.0);
+      if (inp.pressed.cross) {
+        triMatIdx = (triMatIdx + 1) % 3;
+        let mat = triMatCache[triMatIdx];
+        if (!mat) {
+          mat = generateTriplanarMaterial(triMatIdx as 0 | 1 | 2, 128);
+          triMatCache[triMatIdx] = mat;
+        }
+        triAlbedoTex.uploadRgba?.(mat.albedoRgba);
+        triNormalTex.uploadRgba?.(mat.normalRoughRgba);
+      }
+      if (inp.pressed.square) {
+        triMeshIdx = (triMeshIdx + 1) % cmMeshes.length;
+      }
+
+      const mesh = cmMeshes[triMeshIdx]!;
+      const dist = 4.65;
+      const cx = dist * Math.sin(triYaw) * Math.cos(triPitch);
+      const cy = dist * Math.sin(triPitch);
+      const cz = dist * Math.cos(triYaw) * Math.cos(triPitch);
+      const view = mat4LookAt([cx, cy, cz], [0, 0.25, 0], [0, 1, 0]);
+      const model = mat4Mul(mat4RotateY(tripTime * 0.42), mat4RotateX(tripTime * 0.24 + 0.25));
+      const mvp = mat4Mul(mat4Mul(triProj, view), model);
+
+      triVpU.patch({ mvp, model, normalMat: mat3UpperLeft(model) });
+      triFpU.patch({
+        camPos: d.vec3f(cx, cy, cz),
+        sharpness: triSharpness,
+        lightDir: d.vec3f(0.58, 0.74, 0.52),
+        texScale: triScales[triMatIdx]!,
+        bumpStrength: triBumps[triMatIdx]!,
+        showWeights: 0.0,
+      });
+
+      root.beginFrame([0.05, 0.07, 0.12, 1.0]);
+      tripPipe
+        .withUniforms({ vp: triVpU, fp: triFpU })
+        .withBindGroup(triBindGroup)
+        .withVertexLayout(mesh3dLayout, mesh.vb)
+        .withIndexBuffer(mesh.ib)
+        .withState({
+          depthTest: true,
+          depthWrite: true,
+          depthCompare: 'less',
+          cullMode: 'back',
+          frontFace: 'ccw',
+        })
+        .drawIndexed(mesh.count);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 22. image-processing/blur — 3-Pass Separable Offscreen RTT Gaussian Blur
+  // -------------------------------------------------------------------------
+  const blurScenePipe = root.createRenderPipeline('blur_scene');
+  const blurHorizPipe = root.createRenderPipeline('blur_horiz');
+  const blurCompPipe = root.createRenderPipeline('blur_composite');
+
+  const BLUR_W = 960;
+  const BLUR_H = 540;
+  const blurRttA = root.createRenderTarget(BLUR_W, BLUR_H, { withDepth: false, linear: true });
+  const blurRttB = root.createRenderTarget(BLUR_W, BLUR_H, { withDepth: false, linear: true });
+
+  const blurSceneU = root.createUniform({
+    time: 0.0,
+    aspect: ASPECT,
+    sceneMode: 0.0,
+    pad: 0.0,
+  });
+  const blurHorizU = root.createUniform({
+    texelStep: d.vec2f(4.0 / BLUR_W, 0.0),
+    splitX: 0.5,
+    radius: 4.0,
+  });
+  const blurVertU = root.createUniform({
+    texelStep: d.vec2f(0.0, 4.0 / BLUR_H),
+    splitX: 0.5,
+    radius: 4.0,
+  });
+
+  const blurHorizLayout = root.createBindGroupLayout({
+    srcTex0: { texture: '2d', unit: 0 },
+  });
+  const blurHorizBg = root.createBindGroup(blurHorizLayout, {
+    srcTex0: blurRttA.texture,
+  });
+  const blurCompLayout = root.createBindGroupLayout({
+    srcTex0: { texture: '2d', unit: 0 },
+    srcTex1: { texture: '2d', unit: 1 },
+  });
+  const blurCompBg = root.createBindGroup(blurCompLayout, {
+    srcTex0: blurRttA.texture,
+    srcTex1: blurRttB.texture,
+  });
+
+  const blurSceneNames = ['NEON', 'CHECKER', 'COLOR BARS'] as const;
+  let blTime = 0;
+  let blRadius = 4.5;
+  let blSplitX = 0.5;
+  let blSceneMode = 0;
+
+  const blurExample: RunningExample = {
+    id: 'blur',
+    shortName: '22 Blur',
+    title: 'Gaussian Blur (image-processing/blur)',
+    officialPath: 'image-processing/blur',
+    pipelineBadge: 'RSX 3-PASS RTT',
+    description: '3-pass offscreen RTT separable Gaussian blur split comparison',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => blurCompPipe.info,
+    getStatusLine: () =>
+      `${blurSceneNames[blSceneMode]!} | RAD ${blRadius.toFixed(1)} | ORIG|BLUR`,
+    getControlsHint: '[D-Pad L/R] Blur Radius  [L-Stick] Split  [X] Scene',
+    stepAndRender(inp) {
+      blTime = (blTime + inp.dt) % 1000;
+      if (inp.held.right || inp.pressed.right) blRadius = Math.min(10.0, blRadius + inp.dt * 4.5);
+      if (inp.held.left || inp.pressed.left) blRadius = Math.max(0.0, blRadius - inp.dt * 4.5);
+      blSplitX = Math.max(0.08, Math.min(0.92, blSplitX + inp.lx * inp.dt * 0.65));
+      if (inp.pressed.cross) blSceneMode = (blSceneMode + 1) % 3;
+
+      blurSceneU.patch({ time: blTime, aspect: ASPECT, sceneMode: blSceneMode });
+      blurHorizU.patch({
+        texelStep: d.vec2f(blRadius / BLUR_W, 0.0),
+        splitX: blSplitX,
+        radius: blRadius,
+      });
+      blurVertU.patch({
+        texelStep: d.vec2f(0.0, blRadius / BLUR_H),
+        splitX: blSplitX,
+        radius: blRadius,
+      });
+
+      root.beginFrame([0.03, 0.04, 0.08, 1.0]);
+
+      // Pass 1: Render crisp high-contrast procedural scene -> RTT_A (960x540)
+      root.beginRenderTarget(blurRttA, {
+        clearColor: [0.04, 0.05, 0.10, 1.0],
+        clearDepth: false,
+        clearStencil: false,
+      });
+      blurScenePipe
+        .withUniforms({ fp: blurSceneU })
+        .draw(3);
+      root.endRenderTarget();
+
+      // Pass 2: 9-tap horizontal separable Gaussian blur RTT_A -> RTT_B (960x540)
+      root.beginRenderTarget(blurRttB, {
+        clearColor: [0.0, 0.0, 0.0, 1.0],
+        clearDepth: false,
+        clearStencil: false,
+      });
+      blurHorizPipe
+        .withUniforms({ fp: blurHorizU })
+        .withBindGroup(blurHorizBg)
+        .draw(3);
+      root.endRenderTarget();
+
+      // Pass 3: Native 1080p split-screen: Original (RTT_A) | 9-tap vertical blur of RTT_B
+      blurCompPipe
+        .withUniforms({ fp: blurVertU })
+        .withBindGroup(blurCompBg)
+        .draw(3);
+
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -1809,5 +2181,8 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     twoBoxesExample,
     cubemapExample,
     simpleShadowExample,
+    boxRaytracingExample,
+    triplanarExample,
+    blurExample,
   ];
 }

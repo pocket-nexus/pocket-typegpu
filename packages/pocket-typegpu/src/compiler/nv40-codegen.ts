@@ -37,7 +37,7 @@ export interface UniformFieldBinding {
 export interface TextureBinding {
   name: string;
   unit: number;
-  dim: '2D' | 'CUBE';
+  dim: '2D' | '3D' | 'CUBE';
 }
 
 export interface VertexAttribBinding {
@@ -366,6 +366,8 @@ class Nv40Emitter {
         allocFloats(v.name, '', v.type);
       } else if (v.type.kind === 'texture_2d') {
         this.textures.push({ name: v.name, unit: texUnit++, dim: '2D' });
+      } else if (v.type.kind === 'texture_3d') {
+        this.textures.push({ name: v.name, unit: texUnit++, dim: '3D' });
       } else if (v.type.kind === 'texture_cube') {
         this.textures.push({ name: v.name, unit: texUnit++, dim: 'CUBE' });
       }
@@ -464,6 +466,7 @@ class Nv40Emitter {
       return v !== null ? -v : null;
     }
     if (e.kind === 'ident') {
+      if (this.lookupLocal(e.name)) return null;
       const cd = this.globalConsts.get(e.name);
       if (cd) return this.evalConstExpr(cd.init);
       return null;
@@ -475,7 +478,129 @@ class Nv40Emitter {
       if (e.op === '+') return l + r;
       if (e.op === '-') return l - r;
       if (e.op === '*') return l * r;
-      if (e.op === '/') return l / r;
+      if (e.op === '/' && r !== 0) return l / r;
+    }
+    if (e.kind === 'call') {
+      const c = e.callee;
+      if ((c === 'f32' || c === 'i32' || c === 'u32') && e.args.length === 1) {
+        const v = this.evalConstExpr(e.args[0]!);
+        if (v === null) return null;
+        return c === 'f32' ? v : Math.trunc(v);
+      }
+      if (e.args.length === 1) {
+        if (c === 'length') {
+          const cv = this.evalConstVecExpr(e.args[0]!);
+          if (cv) {
+            let sum = 0;
+            for (const x of cv) sum += x * x;
+            return Math.sqrt(sum);
+          }
+        }
+        const a = this.evalConstExpr(e.args[0]!);
+        if (a === null) return null;
+        if (c === 'sin') return Math.sin(a);
+        if (c === 'cos') return Math.cos(a);
+        if (c === 'abs') return Math.abs(a);
+        if (c === 'sqrt' && a >= 0) return Math.sqrt(a);
+        if (c === 'exp') return Math.exp(a);
+        if (c === 'exp2') return Math.pow(2, a);
+        if (c === 'log' && a > 0) return Math.log(a);
+        if (c === 'log2' && a > 0) return Math.log2(a);
+        if (c === 'floor') return Math.floor(a);
+        if (c === 'ceil') return Math.ceil(a);
+        if (c === 'fract') return a - Math.floor(a);
+      } else if (e.args.length === 2) {
+        if (c === 'dot') {
+          const va = this.evalConstVecExpr(e.args[0]!);
+          const vb = this.evalConstVecExpr(e.args[1]!);
+          if (va && vb && va.length === vb.length) {
+            let sum = 0;
+            for (let i = 0; i < va.length; i++) sum += va[i]! * vb[i]!;
+            return sum;
+          }
+        }
+        const a = this.evalConstExpr(e.args[0]!);
+        const b = this.evalConstExpr(e.args[1]!);
+        if (a === null || b === null) return null;
+        if (c === 'min') return Math.min(a, b);
+        if (c === 'max') return Math.max(a, b);
+        if (c === 'pow' && (a > 0 || (a === 0 && b > 0))) return Math.pow(a, b);
+      } else if (e.args.length === 3 && c === 'clamp') {
+        const a = this.evalConstExpr(e.args[0]!);
+        const lo = this.evalConstExpr(e.args[1]!);
+        const hi = this.evalConstExpr(e.args[2]!);
+        if (a !== null && lo !== null && hi !== null) {
+          return Math.min(Math.max(a, lo), hi);
+        }
+      }
+    }
+    return null;
+  }
+
+  private evalConstVecExpr(e: Expr): number[] | null {
+    if (e.kind === 'ident') {
+      if (this.lookupLocal(e.name)) return null;
+      const cd = this.globalConsts.get(e.name);
+      if (cd) return this.evalConstVecExpr(cd.init);
+      return null;
+    }
+    if (e.kind === 'unary' && e.op === '-') {
+      const v = this.evalConstVecExpr(e.operand);
+      return v ? v.map((x) => -x) : null;
+    }
+    if (e.kind === 'call') {
+      const m = /^vec([234])([fiu])?$/.exec(e.callee);
+      if (m) {
+        const size = Number(m[1]);
+        if (e.args.length === 0) return Array(size).fill(0);
+        const nums: number[] = [];
+        for (const a of e.args) {
+          const s = this.evalConstExpr(a);
+          if (s !== null) {
+            nums.push(s);
+          } else {
+            const v = this.evalConstVecExpr(a);
+            if (!v) return null;
+            nums.push(...v);
+          }
+        }
+        if (nums.length === 1) return Array(size).fill(nums[0]!);
+        if (nums.length === size) return nums;
+        return null;
+      }
+      if (e.callee === 'normalize' && e.args.length === 1) {
+        const v = this.evalConstVecExpr(e.args[0]!);
+        if (v) {
+          let sum = 0;
+          for (const x of v) sum += x * x;
+          const len = Math.sqrt(Math.max(sum, 1e-12));
+          return v.map((x) => x / len);
+        }
+      }
+    }
+    if (e.kind === 'binary' && (e.op === '+' || e.op === '-' || e.op === '*' || e.op === '/')) {
+      const lv = this.evalConstVecExpr(e.left);
+      const rv = this.evalConstVecExpr(e.right);
+      const ls = lv ? null : this.evalConstExpr(e.left);
+      const rs = rv ? null : this.evalConstExpr(e.right);
+      if (lv && rv && lv.length === rv.length) {
+        if (e.op === '/' && rv.some((x) => x === 0)) return null;
+        return lv.map((x, i) =>
+          e.op === '+' ? x + rv[i]! : e.op === '-' ? x - rv[i]! : e.op === '*' ? x * rv[i]! : x / rv[i]!,
+        );
+      }
+      if (lv && rs !== null) {
+        if (e.op === '/' && rs === 0) return null;
+        return lv.map((x) =>
+          e.op === '+' ? x + rs : e.op === '-' ? x - rs : e.op === '*' ? x * rs : x / rs,
+        );
+      }
+      if (ls !== null && rv) {
+        if (e.op === '/' && rv.some((x) => x === 0)) return null;
+        return rv.map((x) =>
+          e.op === '+' ? ls + x : e.op === '-' ? ls - x : e.op === '*' ? ls * x : ls / x,
+        );
+      }
     }
     return null;
   }
@@ -503,6 +628,24 @@ class Nv40Emitter {
 
   /** Return a fresh register holding the evaluated expression (caller owns it if kind === 'reg' and not local). */
   private compileExpr(e: Expr): { val: RegVal; temp: boolean } {
+    if (e.kind === 'unary' || e.kind === 'binary' || e.kind === 'call') {
+      const cScalar = this.evalConstExpr(e);
+      if (cScalar !== null && Number.isFinite(cScalar)) {
+        const ref = this.scalarConstRef(cScalar);
+        return {
+          val: { kind: 'kconst', token: ref.token, swizzle: broadcastSwizzle(ref.comp), type: { kind: 'scalar', scalar: 'f32' } },
+          temp: false,
+        };
+      }
+      const cVec = this.evalConstVecExpr(e);
+      if (cVec && (cVec.length === 2 || cVec.length === 3 || cVec.length === 4) && cVec.every((n) => Number.isFinite(n))) {
+        const tok = this.vecConstToken(cVec[0] ?? 0, cVec[1] ?? 0, cVec[2] ?? 0, cVec[3] ?? 0);
+        return {
+          val: { kind: 'kconst', token: tok, swizzle: 'xyzw', type: { kind: 'vec', size: cVec.length as 2 | 3 | 4, scalar: 'f32' } },
+          temp: false,
+        };
+      }
+    }
     switch (e.kind) {
       case 'number': {
         const ref = this.scalarConstRef(e.value);
@@ -1294,7 +1437,7 @@ class Nv40Emitter {
       const lodm = this.materializeToReg(lodRes.val);
       const coord = this.allocReg();
       const dst = this.allocReg();
-      if (tb.dim === 'CUBE') {
+      if (tb.dim === 'CUBE' || tb.dim === '3D') {
         this.emit(`MOV R${coord}.xyz, R${uvm.reg};`);
       } else {
         this.emit(`MOV R${coord}.xy, R${uvm.reg};`);
@@ -2341,7 +2484,7 @@ class Nv40Emitter {
     }
     // Texture sampler declarations
     for (const tb of this.textures) {
-      const sampType = tb.dim === 'CUBE' ? 'samplerCUBE' : 'sampler2D';
+      const sampType = tb.dim === 'CUBE' ? 'samplerCUBE' : tb.dim === '3D' ? 'sampler3D' : 'sampler2D';
       header.push(`#var ${sampType} uTex${tb.unit} : : texunit ${tb.unit} : -1 : 1`);
     }
     // Constant pool (#const for FP2.0; for VP2.0, cgcomp also supports #const or we emit #const)

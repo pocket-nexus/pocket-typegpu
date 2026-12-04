@@ -19,9 +19,9 @@ MOV R0.w, c[11].x;
 MUL R1.xyzw, c[0], R0.xxxx;
 MAD R1.xyzw, c[1], R0.yyyy, R1;
 MAD R1.xyzw, c[2], R0.zzzz, R1;
-MAD R1.xyzw, c[3], R0.wwww, R1;
-MOV R2.x, R1.z;
-MOV R2.y, R1.w;
-MOV o[HPOS], R1;
+MAD R0, c[3], R0.wwww, R1;
+MOV R2.x, R0.z;
+MOV R2.y, R0.w;
+MOV o[HPOS], R0;
 MOV o[TEX0], R2;
 END

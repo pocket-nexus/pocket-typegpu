@@ -2,7 +2,7 @@
 
 > **Bring [TypeGPU](https://docs.swmansion.com/TypeGPU/) (`'use gpu'` TypeScript shaders & compute) to consoles and handhelds with no browser and no WebGPU/wgpu — starting on real PlayStation 3 hardware (RSX NV40 + Cell 6×SPU).**
 
-Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **19 ported official TypeGPU examples live at 1080p HDMI output** (actively advancing along [`ROADMAP.md`](ROADMAP.md)).
+Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native console runtime foundation, `pocket-typegpu` provides an end-to-end multi-target compilation toolchain (`'use gpu'` TypeScript → WGSL → hardware microcode & heterogeneous compute kernels) and a standalone PlayStation 3 homebrew (`TGPU00001: Pocket TypeGPU`) running **22 ported official TypeGPU examples live at 1080p HDMI output** (actively advancing along [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
@@ -10,45 +10,49 @@ Built on top of the [PocketJS](https://github.com/pocket-nexus/pocketjs) native 
 
 All screenshots below are **real, unedited framebuffer captures** from a PlayStation 3 Slim (CECH-2512B, 4.81 CEX, RSX NV40 + 6× Cell SPU), compiled directly from [`examples/shaders/*.tgpu.ts`](examples/shaders/) with zero hand-written WGSL or assembly:
 
-| `rendering/cubemap-reflection` (**60 FPS @ 1080p**, Swizzled RSX `CUBE`) | `rendering/simple-shadow` (**30 FPS @ 1080p**, 2-Pass Shadow Map RTT) |
+| `rendering/triplanar-mapping` (**60 FPS @ 1080p**, Seam-Free 3D Triplanar) | `rendering/box-raytracing` (**30 FPS @ 720p**, HW 8×8×8 RSX `3D` Tex) |
 |---|---|
-| ![CubeMap Reflection on PS3](docs/images/18-cubemap.jpg) | ![2-Pass Shadow Map on PS3](docs/images/19-shadow.jpg) |
+| ![Triplanar Mapping on PS3](docs/images/21-triplanar.jpg) | ![Box Raytracing 3D Texture on PS3](docs/images/20-box-raytracing.jpg) |
 
-| `rendering/two-boxes` (**44 FPS @ 1080p**, 3D IBO + Z24S8 Depth) | `simple/stencil` (**30 FPS @ 1080p**, Hardware Z24S8 Stencil Mask) |
+| `image-processing/blur` (**30 FPS @ 1080p**, 3-Pass RTT Separable Blur) | `rendering/cubemap-reflection` (**60 FPS @ 1080p**, Swizzled RSX `CUBE`) |
 |---|---|
-| ![Two Boxes 3D on PS3](docs/images/17-two-boxes.jpg) | ![Stencil Mask on PS3](docs/images/16-stencil.jpg) |
+| ![Separable Gaussian Blur on PS3](docs/images/22-blur.jpg) | ![CubeMap Reflection on PS3](docs/images/18-cubemap.jpg) |
 
-| `rendering/jelly-slider` (**33 FPS**, Beer-Lambert + Fresnel) | `rendering/ray-marching` (**15 FPS**, SDF + Soft Shadows) |
+| `rendering/simple-shadow` (**30 FPS @ 1080p**, 2-Pass Shadow Map RTT) | `rendering/two-boxes` (**44 FPS @ 1080p**, 3D IBO + Z24S8 Depth) |
 |---|---|
-| ![Jelly Slider on PS3](docs/images/08-jelly-slider.jpg) | ![Ray Marching on PS3](docs/images/04-raymarching.jpg) |
+| ![2-Pass Shadow Map on PS3](docs/images/19-shadow.jpg) | ![Two Boxes 3D on PS3](docs/images/17-two-boxes.jpg) |
 
-| `rendering/perlin-noise` (**30 FPS @ 720p**, `tgpu.unroll` + `fwidth`) | `rendering/disco` (**30 FPS @ 720p**, `switch` + `DDX`/`DDY` AA) |
+| `simple/stencil` (**30 FPS @ 1080p**, Hardware Z24S8 Stencil Mask) | `rendering/jelly-slider` (**33 FPS**, Beer-Lambert + Fresnel) |
 |---|---|
-| ![Perlin Noise on PS3](docs/images/12-perlin.jpg) | ![Disco Kaleidoscope on PS3](docs/images/15-disco.jpg) |
+| ![Stencil Mask on PS3](docs/images/16-stencil.jpg) | ![Jelly Slider on PS3](docs/images/08-jelly-slider.jpg) |
 
-| `simple/oklab` (**17 FPS @ 1080p**, `@typegpu/color` Hue Gamut) | `simple/gradient-tiles` (**60 FPS @ 1080p**, `switch` + `fwidth` Grout) |
+| `rendering/ray-marching` (**15 FPS**, SDF + Soft Shadows) | `rendering/perlin-noise` (**30 FPS @ 720p**, `tgpu.unroll` + `fwidth`) |
 |---|---|
-| ![Oklab vs sRGB on PS3](docs/images/14-oklab.jpg) | ![Gradient Tiles on PS3](docs/images/13-gradient-tiles.jpg) |
+| ![Ray Marching on PS3](docs/images/04-raymarching.jpg) | ![Perlin Noise on PS3](docs/images/12-perlin.jpg) |
 
-| `rendering/xor-dev-centrifuge-2` (**15 FPS**, NV40 HW `LOOP`) | `simple/vaporrave` (**19 FPS**, `tgpu.slot` Grid / Circles) |
+| `rendering/disco` (**30 FPS @ 720p**, `switch` + `DDX`/`DDY` AA) | `simple/oklab` (**17 FPS @ 1080p**, `@typegpu/color` Hue Gamut) |
 |---|---|
-| ![XorDev Centrifuge 2 on PS3](docs/images/03-centrifuge.jpg) | ![Vaporrave Grid on PS3](docs/images/05b-vaporrave-grid.jpg) |
+| ![Disco Kaleidoscope on PS3](docs/images/15-disco.jpg) | ![Oklab vs sRGB on PS3](docs/images/14-oklab.jpg) |
 
-| `simulation/boids` (**60 FPS @ 1080p**, **6×SPU 8.44 ms**, 1000 Boids) | `simulation/game-of-life` (**60 FPS @ 1080p**, **6×SPU 0.47 ms**) |
+| `simple/gradient-tiles` (**60 FPS @ 1080p**, `switch` + `fwidth` Grout) | `rendering/xor-dev-centrifuge-2` (**15 FPS**, NV40 HW `LOOP`) |
 |---|---|
-| ![Boids 1000 on PS3](docs/images/06-boids.jpg) | ![Game of Life on PS3](docs/images/07-gameoflife.jpg) |
+| ![Gradient Tiles on PS3](docs/images/13-gradient-tiles.jpg) | ![XorDev Centrifuge 2 on PS3](docs/images/03-centrifuge.jpg) |
 
-| `simulation/slime-mold` (**30 FPS @ 1080p**, **6×SPU 0.28 ms**, 2048 Agents) | `rendering/caustics` (**54 FPS @ 720p**, 3D Perlin + God Rays) |
+| `simple/vaporrave` (**19 FPS**, `tgpu.slot` Grid / Circles) | `simulation/boids` (**60 FPS @ 1080p**, **6×SPU 8.44 ms**, 1000 Boids) |
 |---|---|
-| ![Physarum Slime Mold on PS3](docs/images/10-slime-mold.jpg) | ![Underwater Caustics on PS3](docs/images/02-caustics.jpg) |
+| ![Vaporrave Grid on PS3](docs/images/05b-vaporrave-grid.jpg) | ![Boids 1000 on PS3](docs/images/06-boids.jpg) |
 
-| `rendering/phong-reflection` (**16 FPS @ 540p**, Blinn-Phong 3D) | `rendering/clouds` (**15 FPS @ 360p**, Volumetric FBM Sun Scattering) |
+| `simulation/game-of-life` (**60 FPS @ 1080p**, **6×SPU 0.47 ms**) | `simulation/slime-mold` (**30 FPS @ 1080p**, **6×SPU 0.28 ms**, 2048 Agents) |
 |---|---|
-| ![Phong Reflection on PS3](docs/images/11-phong-reflection.jpg) | ![Volumetric Clouds on PS3](docs/images/09-clouds.jpg) |
+| ![Game of Life on PS3](docs/images/07-gameoflife.jpg) | ![Physarum Slime Mold on PS3](docs/images/10-slime-mold.jpg) |
 
-| `simple/triangle` (**60 FPS @ 1080p**, `$vertexIndex` + `std.mix`) | `simple/vaporrave` (`tgpu.slot` Circles Variant, **18 FPS**) |
+| `rendering/caustics` (**54 FPS @ 720p**, 3D Perlin + God Rays) | `rendering/phong-reflection` (**16 FPS @ 540p**, Blinn-Phong 3D) |
 |---|---|
-| ![Hello Triangle on PS3](docs/images/01-triangle.jpg) | ![Vaporrave Circles on PS3](docs/images/05-vaporrave-circles.jpg) |
+| ![Underwater Caustics on PS3](docs/images/02-caustics.jpg) | ![Phong Reflection on PS3](docs/images/11-phong-reflection.jpg) |
+
+| `rendering/clouds` (**15 FPS @ 360p**, Volumetric FBM Sun Scattering) | `simple/triangle` (**60 FPS @ 1080p**, `$vertexIndex` + `std.mix`) |
+|---|---|
+| ![Volumetric Clouds on PS3](docs/images/09-clouds.jpg) | ![Hello Triangle on PS3](docs/images/01-triangle.jpg) |
 
 ---
 
@@ -98,7 +102,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full multi-target hardw
 | 16 | [`simple/stencil`](examples/shaders/stencil.tgpu.ts) | VP `14i/4r` · FP `130i/13r` (HW Z24S8 Stencil Mask) | `1080p` | **30 FPS** (`33.4 ms`) |
 | 17 | [`rendering/two-boxes`](examples/shaders/two-boxes.tgpu.ts) | VP `29i/8r` · FP `152i/20r` (3D IBO + `mat4x4f` + Z24S8) | `1080p` | **44 FPS** (`22.8 ms`) |
 | 18 | [`rendering/cubemap-reflection`](examples/shaders/cubemap-reflection.tgpu.ts) | Skybox (`14i`/`11i`) + Mesh (`28i`/`65i`, Swizzled RSX `CUBE`) | `1080p` | **60 FPS** (`16.7 ms`) |
-| 19 | [`rendering/simple-shadow`](examples/shaders/simple-shadow.tgpu.ts) | 2-Pass: Depth RTT (`12i`/`18i`) + Main 2×2 PCF (`28i`/`210i`) | `1080p` | **30 FPS** (`33.4 ms`) |
+| 19 | [`rendering/simple-shadow`](examples/shaders/simple-shadow.tgpu.ts) | 2-Pass: Depth RTT (`12i`/`16i`) + Main 2×2 PCF (`28i`/`201i`) | `1080p` | **30 FPS** (`33.1 ms`) |
+| 20 | [`rendering/box-raytracing`](examples/shaders/box-raytracing.tgpu.ts) | VP `22i/5r` · FP `280i/29r` (HW 8×8×8 RSX `3D` Tex + DDA `LOOP`) | `720p→1080p` | **30 FPS** (`33.3 ms`) |
+| 21 | [`rendering/triplanar-mapping`](examples/shaders/triplanar-mapping.tgpu.ts) | VP `28i/7r` · FP `121i/13r` (X/Y/Z Albedo + Bump Triplanar) | `1080p` | **60 FPS** (`16.7 ms`) |
+| 22 | [`image-processing/blur`](examples/shaders/blur.tgpu.ts) | 3-Pass RTT: Scene (`443i`) + Horiz (`48i`) + Vert Split (`79i`) | `1080p` | **30 FPS** (`33.4 ms`) |
 
 ---
 
@@ -129,10 +136,10 @@ pocket-typegpu/
 │       ├── runtime/                 # TypeGPU-compatible JS runtime shim (QuickJS)
 │       └── cli.ts                   # End-to-end shader compiler & target auditor
 ├── examples/
-│   ├── shaders/*.tgpu.ts            # 19 official TypeGPU examples in 'use gpu' TS
+│   ├── shaders/*.tgpu.ts            # 22 official TypeGPU examples in 'use gpu' TS
 │   ├── mesh3d.ts                    # Procedural 3D meshes & mat4/cubemap builders
 │   ├── catalog.ts                   # Example pipeline & feature manifest
-│   └── runners.ts                   # Interactive DualShock 3 runners for all 19 demos
+│   └── runners.ts                   # Interactive DualShock 3 runners for all 22 demos
 ├── native/ps3/                      # Standalone PS3 Homebrew (TGPU00001)
 │   ├── rsx_tgpu.{h,c}               # Dynamic RSX NV40 pipeline + multi-res RTT engine
 │   ├── tgpu_spu.{h,c}               # Cell 6xSPU compute pool host controller
@@ -157,7 +164,7 @@ Requires [Bun](https://bun.sh), Docker (`hldtux/ps3dev:latest` for `cgcomp`/`ppu
 # 1. Run compiler & multi-target unit tests
 bun test
 
-# 2. Transpile all 19 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
+# 2. Transpile all 22 'use gpu' TS examples -> WGSL -> NV40 (.vpo/.fpo) & Cell 6xSPU C99
 bun run compile:shaders
 
 # 3. Inspect PS3 / Vita / 3DS / PSP compatibility matrix
@@ -172,7 +179,7 @@ PS3_IP=192.168.8.143 bun run deploy:ps3
 ```
 
 ### DualShock 3 Controls
-- **`L1 / R1`**: Switch between all 19 official TypeGPU examples
+- **`L1 / R1`**: Switch between all 22 official TypeGPU examples
 - **`○` (Circle)**: Cycle live render scale (`1080p` / `720p` / `540p` / `360p` → 1080p RSX upscale)
 - **`SELECT`**: Toggle 3× Retina telemetry HUD
 - **`× / □ / △ / D-Pad / Sticks`**: Per-example live controls (drag Jelly Slider spring physics, swap Vaporrave `tgpu.slot` Circles/Grid, cycle Boids presets & palettes, paint live cells in Game of Life, orbit Ray Marching / Phong / Clouds, switch Physarum Slime Mold colonies)

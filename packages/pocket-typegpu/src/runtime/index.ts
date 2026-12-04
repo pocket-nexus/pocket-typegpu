@@ -88,6 +88,15 @@ interface NativeTgpuBridge {
   uploadTexture(texId: number, rgba: Uint8Array): boolean;
   createCubeTexture(size: number, facesRgba: Uint8Array, linear?: boolean): number;
   uploadCubeTexture(texId: number, facesRgba: Uint8Array): boolean;
+  createTexture3D(
+    w: number,
+    h: number,
+    d: number,
+    rgba: Uint8Array,
+    linear?: boolean,
+    repeat?: boolean,
+  ): number;
+  updateTexture3D(texId: number, rgba: Uint8Array): boolean;
   createRenderTarget(
     w: number,
     h: number,
@@ -214,7 +223,9 @@ export interface PocketTgpuTexture {
   readonly id: number;
   readonly width: number;
   readonly height: number;
+  readonly depth?: number;
   readonly isCube?: boolean;
+  readonly is3D?: boolean;
   uploadRgba?(rgba: Uint8Array): void;
   syncFromU32Buffer(buf: PocketTgpuBuffer): void;
 }
@@ -223,6 +234,20 @@ export interface PocketTgpuCubeTexture extends PocketTgpuTexture {
   readonly size: number;
   readonly isCube: true;
   uploadFaces(facesRgba: Uint8Array): void;
+}
+
+export interface PocketTgpuTexture3D extends PocketTgpuTexture {
+  readonly depth: number;
+  readonly is3D: true;
+  uploadRgba(rgba: Uint8Array): void;
+}
+
+export interface PocketTgpuDataTexture {
+  readonly texture: PocketTgpuTexture | PocketTgpuTexture3D;
+  readonly dims: 1 | 2 | 3;
+  readonly logicalSize: readonly [number, number, number];
+  readonly texSize: readonly [number, number, number];
+  update(rgba: Uint8Array): void;
 }
 
 export interface PocketTgpuRenderTarget {
@@ -235,7 +260,7 @@ export interface PocketTgpuRenderTarget {
 
 export type BindGroupLayoutEntry =
   | { uniform: unknown; stage?: 'vertex' | 'fragment' | 'all' }
-  | { texture: '2d' | 'cube'; unit?: number }
+  | { texture: '2d' | '3d' | 'cube'; unit?: number }
   | { sampler: 'filtering' | 'non-filtering' };
 
 export interface PocketTgpuBindGroupLayout<
@@ -492,6 +517,11 @@ export class PocketTgpuRenderPipeline {
       );
       return;
     }
+    for (let u = 1; u < 4; u++) {
+      if (this.boundTexIds[u]! > 0) {
+        n.bindTexture(u, this.boundTexIds[u]!);
+      }
+    }
     n.draw(
       this.nativeId,
       vertexCount,
@@ -703,6 +733,118 @@ export class PocketTgpuRoot {
       },
       syncFromU32Buffer() {
         throw new Error('syncFromU32Buffer is not supported on CubeTexture');
+      },
+    };
+  }
+
+  createTexture3D(
+    width: number,
+    height: number,
+    depth: number,
+    rgba: Uint8Array,
+    opts?: { linear?: boolean; repeat?: boolean },
+  ): PocketTgpuTexture3D {
+    const n = getNative();
+    const linear = opts?.linear ?? false;
+    const repeat = opts?.repeat ?? false;
+    const id = n.createTexture3D(width, height, depth, rgba, linear, repeat);
+    if (id === 0) {
+      throw new Error(`pocket-typegpu: failed to allocate ${width}x${height}x${depth} RSX 3D texture`);
+    }
+    return {
+      id,
+      width,
+      height,
+      depth,
+      is3D: true,
+      uploadRgba(nextRgba: Uint8Array) {
+        n.updateTexture3D(id, nextRgba);
+      },
+      syncFromU32Buffer() {
+        throw new Error('syncFromU32Buffer is not supported on 3D Texture');
+      },
+    };
+  }
+
+  /**
+   * Fragment Data Texture Packer: packs a 1D/2D/3D readonly structured array into an RGBA8
+   * 2D or hardware 3D RSX texture so NV40 FP2.0 fragment shaders can read readonly storage arrays.
+   */
+  createStorageDataTexture<T>(opts: {
+    size: [number] | [number, number] | [number, number, number];
+    items: readonly T[];
+    packRgba: (item: T, out: Uint8Array, byteOffset: number) => void;
+    linear?: boolean;
+    repeat?: boolean;
+  }): PocketTgpuDataTexture {
+    const nextPot = (v: number): number => {
+      let p = 2;
+      while (p < v) p <<= 1;
+      return p;
+    };
+    const dims = opts.size.length as 1 | 2 | 3;
+    const lw = opts.size[0];
+    const lh = opts.size[1] ?? 1;
+    const ld = opts.size[2] ?? 1;
+
+    if (dims === 3) {
+      const tw = nextPot(lw);
+      const th = nextPot(lh);
+      const td = nextPot(ld);
+      const buf = new Uint8Array(tw * th * td * 4);
+      let idx = 0;
+      for (let z = 0; z < ld; z++) {
+        for (let y = 0; y < lh; y++) {
+          for (let x = 0; x < lw; x++) {
+            const item = opts.items[idx++];
+            if (item !== undefined) {
+              const off = ((z * th + y) * tw + x) * 4;
+              opts.packRgba(item, buf, off);
+            }
+          }
+        }
+      }
+      const tex3d = this.createTexture3D(tw, th, td, buf, {
+        linear: opts.linear ?? false,
+        repeat: opts.repeat ?? false,
+      });
+      return {
+        texture: tex3d,
+        dims: 3,
+        logicalSize: [lw, lh, ld],
+        texSize: [tw, th, td],
+        update(rgba: Uint8Array) {
+          tex3d.uploadRgba(rgba);
+        },
+      };
+    }
+
+    const tw = nextPot(lw);
+    const th = dims === 2 ? nextPot(lh) : 1;
+    const buf = new Uint8Array(tw * th * 4);
+    let idx = 0;
+    for (let y = 0; y < lh; y++) {
+      for (let x = 0; x < lw; x++) {
+        const item = opts.items[idx++];
+        if (item !== undefined) {
+          const off = (y * tw + x) * 4;
+          opts.packRgba(item, buf, off);
+        }
+      }
+    }
+    const tex2d = this.createTexture({
+      size: [tw, th],
+      linear: opts.linear ?? false,
+      repeat: opts.repeat ?? false,
+      rgba: buf,
+    });
+    return {
+      texture: tex2d,
+      dims,
+      logicalSize: [lw, lh, 1],
+      texSize: [tw, th, 1],
+      update(rgba: Uint8Array) {
+        tex2d.uploadRgba?.(rgba);
       },
     };
   }

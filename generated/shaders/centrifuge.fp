@@ -3,29 +3,28 @@
 #var float4 uC0 : : c[0] : -1 : 1
 #var float4 uC1 : : c[1] : -1 : 1
 #var float4 uC2 : : c[2] : -1 : 1
-#const c[3] = 1.0 1e-12 0.0 1e-7
+#const c[3] = 1.0 -1.0 1e-12 0.0
 #const c[4] = 0.0 0.0 0.0 0.0
 #const c[5] = 64 0 1 0
-#const c[6] = -0.0464965 0.1593142 -0.3276228 1.570796
-#const c[7] = 3.141593 5.0 11.0 0.5
-#const c[8] = 0.1 0.002 1.2 0.005
-#const c[9] = 2.0 -16.0 16.0 1.442695
-#const c[10] = -1.0 0.0 0.0 0.0
+#const c[6] = 1e-7 -0.0464965 0.1593142 -0.3276228
+#const c[7] = 1.570796 3.141593 5.0 11.0
+#const c[8] = 0.5 0.1 0.002 1.2
+#const c[9] = 0.005 2.0 -16.0 16.0
+#const c[10] = 1.442695 0.0 0.0 0.0
 MOV R0.x, c[0].y;
 MOV R1, c[3].xxxx;
 MOV R0.y, c[3].x;
 MUL R3, f[TEX0], R0;
 MOV R1.x, R3.x;
 MOV R1.y, R3.y;
-MOV R3, -c[3].xxxx;
-MOV R1.z, -c[3].x;
+MOV R1.z, c[3].y;
 DP3 R3.x, R1, R1;
-MAX R3.x, R3.x, c[3].y;
+MAX R3.x, R3.x, c[3].z;
 RSQ R4.x, R3.x;
 MUL R2, R1, R4.xxxx;
-MOV R0, c[3].zzzz;
+MOV R0, c[3].wwww;
 MOV R1, c[4].xyzw;
-MOV R3, c[3].zzzz;
+MOV R3, R0;
 LOOP c[5];
 MOV R4, c[1].xxxx;
 ADDC RC.x, R3.x, -c[1].x;
@@ -40,36 +39,35 @@ MOV R9.x, |R4.x|;
 MOV R10.x, |R4.y|;
 MIN R11.x, R9.x, R10.x;
 MAX R11.y, R9.x, R10.x;
-ADD R11.y, R11.y, c[3].w;
+ADD R11.y, R11.y, c[6].x;
 RCP R11.z, R11.y;
 MUL R11.x, R11.x, R11.z;
 MUL R11.y, R11.x, R11.x;
-MOV R13, c[6].y;
-MAD R12.x, R11.y, c[6].x, R13;
-MAD R12.x, R12.x, R11.y, c[6].z;
+MOV R13, c[6].z;
+MAD R12.x, R11.y, c[6].y, R13;
+MAD R12.x, R12.x, R11.y, c[6].w;
 MUL R12.x, R12.x, R11.y;
 MAD R12.x, R12.x, R11.x, R11.x;
 SLT R11.z, R9.x, R10.x;
-ADD R11.w, c[6].w, -R12.x;
-LRP R12.x, R11.z, R11.w, R12.x;
-SLT R11.z, R4.x, c[3].z;
 ADD R11.w, c[7].x, -R12.x;
 LRP R12.x, R11.z, R11.w, R12.x;
-SLT R11.z, R4.y, c[3].z;
+SLT R11.z, R4.x, c[3].w;
+ADD R11.w, c[7].y, -R12.x;
+LRP R12.x, R11.z, R11.w, R12.x;
+SLT R11.z, R4.y, c[3].w;
 MOV R11.w, -R12.x;
 LRP R8.x, R11.z, R11.w, R12.x;
 MUL R6, R8.xxxx, c[1].yyyy;
 ADD R5.x, R6.xxxx, c[0].xxxx;
-MUL R6, R4.zzzz, c[1].wwww;
 MOV R8, c[0].xxxx;
-MUL R9, c[7].yyyy, R8.xxxx;
-ADD R5.y, R6.xxxx, -R9.xxxx;
+MUL R9, c[7].zzzz, R8.xxxx;
+MAD R5.y, R4.zzzz, c[1].wwww, -R9.xxxx;
 MUL R8.xy, R4.xyyy, R4.xyyy;
 ADD R8.x, R8.x, R8.y;
-MAX R8.x, R8.x, c[3].y;
+MAX R8.x, R8.x, c[3].z;
 RSQ R9.x, R8.x;
 MUL R7, R8.xxxx, R9.xxxx;
-ADD R5.z, R7.xxxx, -c[7].zzzz;
+ADD R5.z, R7.xxxx, -c[7].wwww;
 MUL R6, R5, c[1].zzzz;
 COS R7.x, R6.x;
 COS R7.y, R6.y;
@@ -84,18 +82,18 @@ MOV R7.y, R6.x;
 MOV R7.z, R6.y;
 MOV R7.w, R6.z;
 DP4 R9.x, R7, R7;
-MAX R9.x, R9.x, c[3].y;
+MAX R9.x, R9.x, c[3].z;
 RSQ R10.x, R9.x;
 MUL R8, R9.xxxx, R10.xxxx;
-MUL R7, R8.xxxx, c[7].wwww;
-ADD R8, R7.xxxx, -c[8].xxxx;
-MOV R6, c[8].yyyy;
-MAX R7, |R8.xxxx|, c[8].yyyy;
+MUL R7, R8.xxxx, c[8].xxxx;
+ADD R8, R7.xxxx, -c[8].yyyy;
+MOV R6, c[8].zzzz;
+MAX R7, |R8.xxxx|, c[8].zzzz;
 MUL R5, c[2].xyzz, R4.zzzz;
 COS R6.x, R5.x;
 COS R6.y, R5.y;
 COS R6.z, R5.z;
-ADD R5, c[8].zzzz, -R6;
+ADD R5, c[8].wwww, -R6;
 RCP R9.x, R7.x;
 RCP R9.y, R7.x;
 RCP R9.z, R7.x;
@@ -104,15 +102,15 @@ ADD R0, R0.xxxx, R8.xxxx;
 ADD R4, R3.xxxx, c[3].xxxx;
 MOV R3, R4;
 ENDLOOP;
-MUL R0, R1, c[8].wwww;
-MUL R3, R0, c[9].x;
-MAX R3, R3, c[9].y;
-MIN R3, R3, c[9].z;
-MUL R3, R3, c[9].w;
+MUL R0, R1, c[9].xxxx;
+MUL R3, R0, c[9].y;
+MAX R3, R3, c[9].z;
+MIN R3, R3, c[9].w;
+MUL R3, R3, c[10].x;
 EX2 R4.x, R3.x;
 EX2 R4.y, R3.y;
 EX2 R4.z, R3.z;
-ADD R3, R4, c[10].x;
+ADD R3, R4, c[3].y;
 ADD R5, R4, c[3].x;
 RCP R5.x, R5.x;
 RCP R5.y, R5.y;

@@ -582,3 +582,258 @@ export function buildProceduralCubemap(size: number, theme: 0 | 1 | 2): Uint8Arr
   }
   return out;
 }
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+}
+
+export interface VoxelItem {
+  isActive: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+/**
+ * Generates a 7x7x7 voxel sculpture (343 items in x-fastest, then y, then z order)
+ * matching official TypeGPU rendering/box-raytracing + two extra geometric sculptures.
+ */
+export function generateVoxelSculpture(preset: 0 | 1 | 2): VoxelItem[] {
+  const X = 7;
+  const Y = 7;
+  const Z = 7;
+  const items: VoxelItem[] = [];
+  for (let k = 0; k < Z; k++) {
+    for (let j = 0; j < Y; j++) {
+      for (let i = 0; i < X; i++) {
+        let isActive = 0;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+
+        if (preset === 0) {
+          // Preset 0: Official TypeGPU Rainbow Prism (7 - i + j + (7 - k) > 6)
+          isActive = X - i + j + (Z - k) > 6 ? 1 : 0;
+          r = clamp01(0.12 + (i / (X - 1)) * 0.88);
+          g = clamp01(0.10 + (j / (Y - 1)) * 0.88);
+          b = clamp01(0.15 + (k / (Z - 1)) * 0.65 + ((X - 1 - i) / (X - 1)) * 0.35);
+        } else if (preset === 1) {
+          // Preset 1: Hollow Menger-style Architectural Lattice + Cyan/Gold Core
+          const edgeX = i === 0 || i === 6;
+          const edgeY = j === 0 || j === 6;
+          const edgeZ = k === 0 || k === 6;
+          const edgeCnt = (edgeX ? 1 : 0) + (edgeY ? 1 : 0) + (edgeZ ? 1 : 0);
+          const centerCross =
+            (i === 3 && j === 3) || (j === 3 && k === 3) || (i === 3 && k === 3);
+          const core = Math.abs(i - 3) <= 1 && Math.abs(j - 3) <= 1 && Math.abs(k - 3) <= 1 &&
+            (Math.abs(i - 3) + Math.abs(j - 3) + Math.abs(k - 3) <= 1);
+          if (edgeCnt >= 2) {
+            isActive = 1;
+            r = 0.14 + (i / 6) * 0.35;
+            g = 0.62 + (j / 6) * 0.35;
+            b = 0.98;
+          } else if (core) {
+            isActive = 1;
+            r = 1.0;
+            g = 0.72;
+            b = 0.14;
+          } else if (centerCross) {
+            isActive = 1;
+            r = 0.96;
+            g = 0.24;
+            b = 0.68;
+          }
+        } else {
+          // Preset 2: Concentric Octahedron Crystal Shell + Glowing Core
+          const dist = Math.abs(i - 3) + Math.abs(j - 3) + Math.abs(k - 3);
+          if (dist <= 1) {
+            isActive = 1;
+            r = 1.0;
+            g = 0.88;
+            b = 0.22;
+          } else if (dist === 3 || dist === 4) {
+            isActive = 1;
+            const t = (j + k) / 12;
+            r = clamp01(0.18 + t * 0.78);
+            g = clamp01(0.88 - Math.abs(t - 0.5) * 0.7);
+            b = clamp01(0.96 - t * 0.52);
+          }
+        }
+
+        items.push({ isActive, r, g, b });
+      }
+    }
+  }
+  return items;
+}
+
+export interface ProceduralMaterialTextures {
+  albedoRgba: Uint8Array;
+  normalRoughRgba: Uint8Array;
+  size: number;
+}
+
+/**
+ * Generates seamlessly tileable 2D Albedo + Tangent-Space Normal/Roughness textures
+ * for rendering/triplanar-mapping (Stone / Tech Circuit / Marble).
+ */
+export function generateTriplanarMaterial(
+  theme: 0 | 1 | 2,
+  size = 128,
+): ProceduralMaterialTextures {
+  const albedo = new Uint8Array(size * size * 4);
+  const normalRough = new Uint8Array(size * size * 4);
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+
+  const hash2 = (x: number, y: number): number => {
+    const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = y * size + x;
+      let r = 0.5;
+      let g = 0.5;
+      let b = 0.5;
+      let h = 0.5;
+      let rg = 0.5;
+
+      if (theme === 0) {
+        // Theme 0: Layered Warm Cobblestone / Architectural Masonry
+        const rows = 4;
+        const cols = 4;
+        const ry = Math.floor(v * rows);
+        const shift = (ry & 1) ? 0.5 : 0.0;
+        const ux = (u * cols + shift) % cols;
+        const rx = Math.floor(ux);
+        const fx = ux - rx;
+        const fy = v * rows - ry;
+
+        const edgeX = Math.min(fx, 1.0 - fx);
+        const edgeY = Math.min(fy, 1.0 - fy);
+        const mortar = smoothstep(0.035, 0.09, Math.min(edgeX, edgeY));
+
+        const idRand = hash2(rx + 17, ry + 31);
+        const micro =
+          0.5 +
+          0.25 * Math.sin((u * 12.0 + idRand * 5.0) * Math.PI * 2) *
+            Math.cos((v * 12.0 - idRand * 3.0) * Math.PI * 2) +
+          0.25 * Math.sin((u * 24.0 - v * 20.0) * Math.PI * 2);
+
+        const stoneR = 0.62 + idRand * 0.22 - micro * 0.12;
+        const stoneG = 0.46 + idRand * 0.16 - micro * 0.10;
+        const stoneB = 0.34 + idRand * 0.10 - micro * 0.08;
+
+        r = 0.18 * (1 - mortar) + stoneR * mortar;
+        g = 0.17 * (1 - mortar) + stoneG * mortar;
+        b = 0.16 * (1 - mortar) + stoneB * mortar;
+        h = mortar * (0.68 + 0.28 * micro);
+        rg = 0.88 * (1 - mortar) + (0.48 + 0.24 * micro) * mortar;
+      } else if (theme === 1) {
+        // Theme 1: Sci-Fi Tech Circuit Grid (Dark Slate + Glowing Cyan & Gold Traces)
+        const cells = 4;
+        const gx = u * cells;
+        const gy = v * cells;
+        const ix = Math.floor(gx);
+        const iy = Math.floor(gy);
+        const fx = gx - ix;
+        const fy = gy - iy;
+
+        const border = Math.min(Math.min(fx, 1 - fx), Math.min(fy, 1 - fy));
+        const groove = 1.0 - smoothstep(0.025, 0.06, border);
+
+        const traceH = 1.0 - smoothstep(0.03, 0.065, Math.abs(fy - 0.5));
+        const traceV = 1.0 - smoothstep(0.03, 0.065, Math.abs(fx - 0.5));
+        const padD = Math.hypot(fx - 0.5, fy - 0.5);
+        const pad = 1.0 - smoothstep(0.14, 0.18, padD);
+        const ring = 1.0 - smoothstep(0.02, 0.05, Math.abs(padD - 0.26));
+
+        const isGold = ((ix + iy) & 1) === 0;
+        const trace = Math.max(traceH, traceV);
+        const brushed = 0.03 * Math.sin(v * Math.PI * 32.0);
+
+        r = 0.08 + brushed;
+        g = 0.12 + brushed;
+        b = 0.20 + brushed;
+
+        if (isGold) {
+          r += trace * 0.82 + pad * 0.90 + ring * 0.35;
+          g += trace * 0.58 + pad * 0.68 + ring * 0.25;
+          b += trace * 0.10 + pad * 0.14;
+        } else {
+          r += trace * 0.08 + pad * 0.12 + ring * 0.15;
+          g += trace * 0.78 + pad * 0.88 + ring * 0.52;
+          b += trace * 0.92 + pad * 0.95 + ring * 0.68;
+        }
+
+        r *= 1.0 - groove * 0.65;
+        g *= 1.0 - groove * 0.65;
+        b *= 1.0 - groove * 0.65;
+        h = clamp01(0.45 + trace * 0.28 + pad * 0.35 - groove * 0.38);
+        rg = clamp01(0.42 - trace * 0.22 - pad * 0.28 + groove * 0.35);
+      } else {
+        // Theme 2: Swirled Emerald / Ivory / Gold Mineral Marble
+        const a = u * Math.PI * 2;
+        const c = v * Math.PI * 2;
+        const warp =
+          0.65 * Math.sin(a * 2.0 + c * 1.0) +
+          0.35 * Math.cos(a * 3.0 - c * 2.0) +
+          0.22 * Math.sin(a * 5.0 + c * 4.0);
+        const veinRaw = Math.abs(Math.sin((u + v) * Math.PI * 3.0 + warp * 1.9));
+        const vein = Math.pow(1.0 - veinRaw, 6.0);
+        const goldVein = Math.pow(1.0 - Math.abs(Math.sin((u * 2.0 - v) * Math.PI * 2.0 - warp * 1.5)), 10.0);
+        const band = 0.5 + 0.5 * Math.sin((u * 2.0 + v * 2.0) * Math.PI + warp * 1.4);
+
+        r = 0.78 + band * 0.16 - vein * 0.58 + goldVein * 0.22;
+        g = 0.84 + band * 0.12 - vein * 0.36 + goldVein * 0.12;
+        b = 0.82 + band * 0.10 - vein * 0.42 - goldVein * 0.48;
+        h = clamp01(0.65 - vein * 0.30 + goldVein * 0.18 + band * 0.08);
+        rg = clamp01(0.16 + vein * 0.32 - goldVein * 0.08);
+      }
+
+      const o = idx * 4;
+      albedo[o] = Math.round(clamp01(r) * 255);
+      albedo[o + 1] = Math.round(clamp01(g) * 255);
+      albedo[o + 2] = Math.round(clamp01(b) * 255);
+      albedo[o + 3] = 255;
+      height[idx] = h;
+      rough[idx] = rg;
+    }
+  }
+
+  // Derive tileable tangent-space normal map from heightfield via central differences
+  const strength = theme === 2 ? 2.2 : 3.6;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) & (size - 1);
+    const yp = (y + 1) & (size - 1);
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) & (size - 1);
+      const xp = (x + 1) & (size - 1);
+      const dx = (height[y * size + xp]! - height[y * size + xm]!) * strength;
+      const dy = (height[yp * size + x]! - height[ym * size + x]!) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1.0;
+      const invL = 1.0 / Math.hypot(nx, ny, nz);
+      nx *= invL;
+      ny *= invL;
+      nz *= invL;
+      const o = (y * size + x) * 4;
+      normalRough[o] = Math.round((nx * 0.5 + 0.5) * 255);
+      normalRough[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normalRough[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normalRough[o + 3] = Math.round(clamp01(rough[y * size + x]!) * 255);
+    }
+  }
+
+  return { albedoRgba: albedo, normalRoughRgba: normalRough, size };
+}

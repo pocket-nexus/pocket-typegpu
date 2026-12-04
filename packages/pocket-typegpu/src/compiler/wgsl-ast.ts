@@ -12,6 +12,7 @@ export type WgslType =
   | { kind: 'array'; elem: WgslType; length: number | null }
   | { kind: 'struct'; name: string }
   | { kind: 'texture_2d'; scalar: ScalarType }
+  | { kind: 'texture_3d'; scalar: ScalarType }
   | { kind: 'texture_cube'; scalar: ScalarType }
   | { kind: 'sampler' };
 
@@ -106,6 +107,7 @@ export function typeToString(t: WgslType): string {
     case 'array': return t.length !== null ? `array<${typeToString(t.elem)}, ${t.length}>` : `array<${typeToString(t.elem)}>`;
     case 'struct': return t.name;
     case 'texture_2d': return `texture_2d<${t.scalar}>`;
+    case 'texture_3d': return `texture_3d<${t.scalar}>`;
     case 'texture_cube': return `texture_cube<${t.scalar}>`;
     case 'sampler': return 'sampler';
   }

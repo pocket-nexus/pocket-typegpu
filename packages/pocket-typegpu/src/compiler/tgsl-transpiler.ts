@@ -985,10 +985,16 @@ class TgslTranspiler {
               continue;
             }
 
-            // tgpu.texture2d() / tgpu.textureCube() / tgpu.sampler()
+            // tgpu.texture2d() / tgpu.texture3d() / tgpu.textureCube() / tgpu.sampler()
             if (callee === 'tgpu.texture2d') {
               const b = this.nextBinding++;
               this.stageResources.set(name, `@group(0) @binding(${b}) var ${name}: texture_2d<f32>;`);
+              this.resourceStage.set(name, 'fragment');
+              continue;
+            }
+            if (callee === 'tgpu.texture3d') {
+              const b = this.nextBinding++;
+              this.stageResources.set(name, `@group(0) @binding(${b}) var ${name}: texture_3d<f32>;`);
               this.resourceStage.set(name, 'fragment');
               continue;
             }

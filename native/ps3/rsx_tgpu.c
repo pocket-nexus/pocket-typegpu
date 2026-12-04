@@ -91,6 +91,29 @@ static u32 morton2d(u32 x, u32 y) {
   return z;
 }
 
+static u32 log2_pot(u32 v) {
+  u32 l = 0;
+  while (v > 1u) {
+    v >>= 1u;
+    l++;
+  }
+  return l;
+}
+
+static u32 morton3d(u32 x, u32 y, u32 z, u32 log_w, u32 log_h, u32 log_d) {
+  u32 idx = 0;
+  u32 shift = 0;
+  u32 max_bits = log_w;
+  if (log_h > max_bits) max_bits = log_h;
+  if (log_d > max_bits) max_bits = log_d;
+  for (u32 bit = 0; bit < max_bits; bit++) {
+    if (bit < log_w) { idx |= ((x >> bit) & 1u) << shift; shift++; }
+    if (bit < log_h) { idx |= ((y >> bit) & 1u) << shift; shift++; }
+    if (bit < log_d) { idx |= ((z >> bit) & 1u) << shift; shift++; }
+  }
+  return idx;
+}
+
 static bool is_power_of_two(uint32_t v) {
   return v > 0u && (v & (v - 1u)) == 0u;
 }
@@ -175,11 +198,13 @@ typedef struct {
   bool used;
   bool owns_vram;
   bool is_cube;
+  bool is_3d;
   bool linear;
   bool repeat;
   void *vram;
   uint32_t width;
   uint32_t height;
+  uint32_t depth;
   uint32_t pitch;
   uint32_t face_bytes;
   uint32_t vram_bytes;
@@ -692,7 +717,7 @@ bool tgpu_rsx_upload_texture_rgba(tgpu_rsx *e, uint32_t tex_id,
                                   const uint8_t *rgba, uint32_t len) {
   if (!e || tex_id == 0 || tex_id > TGPU_MAX_TEXTURES || !rgba) return false;
   TgpuTexture *t = &e->texs[tex_id - 1u];
-  if (!t->used || t->is_cube || !t->vram || len < t->width * t->height * 4u) return false;
+  if (!t->used || t->is_cube || t->is_3d || !t->vram || len < t->width * t->height * 4u) return false;
   for (uint32_t y = 0; y < t->height; y++) {
     u32 *dst = (u32 *)((uint8_t *)t->vram + y * t->pitch);
     const uint8_t *src = rgba + y * t->width * 4u;
@@ -711,7 +736,7 @@ bool tgpu_rsx_sync_u32_grid_to_texture(tgpu_rsx *e, uint32_t tex_id, uint32_t bu
   TgpuTexture *t = &e->texs[tex_id - 1u];
   uint32_t cap = 0;
   const uint32_t *src = (const uint32_t *)tgpu_rsx_buffer_ptr(e, buf_id, &cap);
-  if (!t->used || t->is_cube || !t->vram || !src || width > t->width || height > t->height ||
+  if (!t->used || t->is_cube || t->is_3d || !t->vram || !src || width > t->width || height > t->height ||
       cap < width * height * 4u) {
     return false;
   }
@@ -807,6 +832,94 @@ bool tgpu_rsx_upload_cube_texture(tgpu_rsx *e, uint32_t tex_id,
   if (!t->used || !t->is_cube || !t->vram) return false;
   if (total_len < 6u * t->width * t->height * 4u) return false;
   swizzle_cube_faces((uint8_t *)t->vram, t->width, t->face_bytes, faces_rgba);
+  return true;
+}
+
+static void swizzle_volume_3d(uint8_t *vram, uint32_t w, uint32_t h, uint32_t d,
+                              const uint8_t *rgba) {
+  u32 *dst = (u32 *)vram;
+  u32 lw = log2_pot(w);
+  u32 lh = log2_pot(h);
+  u32 ld = log2_pot(d);
+  for (uint32_t z = 0; z < d; z++) {
+    const uint8_t *slice = rgba + z * w * h * 4u;
+    for (uint32_t y = 0; y < h; y++) {
+      const uint8_t *row = slice + y * w * 4u;
+      for (uint32_t x = 0; x < w; x++) {
+        u32 idx = morton3d(x, y, z, lw, lh, ld);
+        const uint8_t *px = row + x * 4u;
+        dst[idx] = ((u32)px[3] << 24) | ((u32)px[0] << 16) | ((u32)px[1] << 8) | (u32)px[2];
+      }
+    }
+  }
+  __asm__ volatile("sync" ::: "memory");
+}
+
+uint32_t tgpu_rsx_create_texture_3d(tgpu_rsx *e, uint32_t width, uint32_t height, uint32_t depth,
+                                    const uint8_t *rgba, uint32_t total_len,
+                                    bool linear, bool repeat) {
+  if (!e || width < 2u || height < 2u || depth < 2u ||
+      width > 256u || height > 256u || depth > 256u ||
+      !is_power_of_two(width) || !is_power_of_two(height) || !is_power_of_two(depth)) {
+    return 0;
+  }
+  uint32_t req = width * height * depth * 4u;
+  if (req > 16u * 1024u * 1024u) return 0;
+  if (rgba && total_len < req) return 0;
+
+  uint32_t slot = alloc_tex_slot(e);
+  if (slot == TGPU_MAX_TEXTURES) return 0;
+
+  uint32_t total_vram = (req + 127u) & ~127u;
+  uint8_t *vram = (uint8_t *)rsxMemalign(128, total_vram);
+  if (!vram) return 0;
+  memset(vram, 0, total_vram);
+  if (rgba) {
+    swizzle_volume_3d(vram, width, height, depth, rgba);
+  }
+
+  TgpuTexture *t = &e->texs[slot];
+  memset(t, 0, sizeof *t);
+  u32 offset = 0;
+  rsxAddressToOffset(vram, &offset);
+
+  t->vram = vram;
+  t->width = width;
+  t->height = height;
+  t->depth = depth;
+  t->pitch = 0;
+  t->vram_bytes = total_vram;
+  t->linear = linear;
+  t->repeat = repeat;
+  t->is_cube = false;
+  t->is_3d = true;
+  t->owns_vram = true;
+
+  t->gcm.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_SWZ | GCM_TEXTURE_FORMAT_NRM;
+  t->gcm.mipmap = 1;
+  t->gcm.dimension = GCM_TEXTURE_DIMS_3D;
+  t->gcm.cubemap = GCM_FALSE;
+  t->gcm.remap = standard_argb_remap();
+  t->gcm.width = (u16)width;
+  t->gcm.height = (u16)height;
+  t->gcm.depth = (u16)depth;
+  t->gcm.location = GCM_LOCATION_RSX;
+  t->gcm.pitch = 0;
+  t->gcm.offset = offset;
+
+  t->used = true;
+  e->stats.textures++;
+  e->stats.vram_bytes += total_vram;
+  return slot + 1u;
+}
+
+bool tgpu_rsx_upload_texture_3d(tgpu_rsx *e, uint32_t tex_id,
+                                const uint8_t *rgba, uint32_t total_len) {
+  if (!e || tex_id == 0 || tex_id > TGPU_MAX_TEXTURES || !rgba) return false;
+  TgpuTexture *t = &e->texs[tex_id - 1u];
+  if (!t->used || !t->is_3d || !t->vram) return false;
+  if (total_len < t->width * t->height * t->depth * 4u) return false;
+  swizzle_volume_3d((uint8_t *)t->vram, t->width, t->height, t->depth, rgba);
   return true;
 }
 
@@ -1216,10 +1329,11 @@ bool tgpu_rsx_execute_pass(void *ctx_ptr, gcmContextData *gcm,
       bool use_linear = (c->tex_linear[u] >= 0) ? (c->tex_linear[u] != 0) : tex->linear;
       u8 filt = use_linear ? GCM_TEXTURE_LINEAR : GCM_TEXTURE_NEAREST;
       u8 wrap = (!tex->is_cube && tex->repeat) ? GCM_TEXTURE_REPEAT : GCM_TEXTURE_CLAMP_TO_EDGE;
+      u8 wrap_r = (tex->is_3d && tex->repeat) ? GCM_TEXTURE_REPEAT : GCM_TEXTURE_CLAMP_TO_EDGE;
       rsxLoadTexture(gcm, unit, &tex->gcm);
       rsxTextureControl(gcm, unit, GCM_TRUE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
       rsxTextureFilter(gcm, unit, 0, filt, filt, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
-      rsxTextureWrapMode(gcm, unit, wrap, wrap, GCM_TEXTURE_CLAMP_TO_EDGE,
+      rsxTextureWrapMode(gcm, unit, wrap, wrap, wrap_r,
                          0, GCM_TEXTURE_ZFUNC_LESS, 0);
     }
 

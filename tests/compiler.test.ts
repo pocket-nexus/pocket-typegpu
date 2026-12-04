@@ -10,14 +10,15 @@ import {
   parseWgsl,
   transpileTgslToWgsl,
 } from '../packages/pocket-typegpu/src/compiler/index.ts';
-import { d, packUniforms } from '../packages/pocket-typegpu/src/runtime/index.ts';
+import { optimizeNv40Instructions } from '../packages/pocket-typegpu/src/compiler/nv40-peephole.ts';
+import { d, packUniforms, PocketTgpuRoot } from '../packages/pocket-typegpu/src/runtime/index.ts';
 import { EXAMPLE_CATALOG } from '../examples/catalog.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 
 describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compiler', () => {
-  test('transpiles and compiles all 19 official TypeGPU examples cleanly', () => {
-    expect(EXAMPLE_CATALOG.length).toBe(19);
+  test('transpiles and compiles all 22 official TypeGPU examples cleanly', () => {
+    expect(EXAMPLE_CATALOG.length).toBe(22);
 
     for (const ex of EXAMPLE_CATALOG) {
       for (const rp of ex.renderPipelines) {
@@ -500,5 +501,134 @@ describe('pocket-typegpu TGSL (use gpu) -> WGSL -> PS3 NV40 & Cell 6xSPU compile
 
     const fp = compileWgslToNv40(mod, 'fragment');
     expect(fp.asm).toContain('MOV o[COLR],');
+  });
+
+  test('compiles texture_3d<f32> sampling to NV40 sampler3D and TEX/TXL 3D', () => {
+    const wgsl = `
+      @group(0) @binding(0) var voxelTex: texture_3d<f32>;
+      @group(0) @binding(1) var samp: sampler;
+      @fragment
+      fn main(@location(0) uvw: vec3f) -> @location(0) vec4f {
+        let a = textureSample(voxelTex, samp, uvw);
+        let b = textureSampleLevel(voxelTex, samp, uvw, 0.0);
+        return vec4f(mix(a.rgb, b.rgb, 0.5), a.a);
+      }
+    `;
+    const fp = compileWgslToNv40(parseWgsl(wgsl), 'fragment');
+    expect(fp.asm).toContain('#var sampler3D uTex0 : : texunit 0 : -1 : 1');
+    expect(fp.asm).toContain('texture[0], 3D;');
+    expect(fp.asm).toContain('TEX ');
+    expect(fp.asm).toContain('TXL ');
+    expect(fp.textures).toEqual([{ name: 'voxelTex', unit: 0, dim: '3D' }]);
+  });
+
+  test('M2.3 code-density optimizer applies 4-channel DSE, non-adjacent MAD, CSE, copy-rename & LICM', () => {
+    // 1. 4-channel liveness kills dead MOV before partial .x write (`SIN R5.x`)
+    const dseOut = optimizeNv40Instructions([
+      'ADD R6, f[TEX0], c[1].xyzw;',
+      'MOV R5, c[2].xyzw;',
+      'DP3 R8, R6, c[2].xyzw;',
+      'SIN R5.x, R8.x;',
+      'MOV o[COLR], R5.xxxx;',
+    ], 'fragment');
+    expect(dseOut.some((l) => l.includes('MOV R5, c[2]'))).toBe(false);
+
+    // 2. Non-adjacent MUL + ADD -> MAD fusion
+    const madOut = optimizeNv40Instructions([
+      'MUL R2, R0.xxxx, R1.xxxx;',
+      'MUL R3, R4.xxxx, R5.xxxx;',
+      'ADD o[COLR], R2.xxxx, R3.xxxx;',
+    ], 'fragment');
+    expect(madOut.some((l) => l.startsWith('MAD '))).toBe(true);
+    expect(madOut.length).toBeLessThan(3);
+
+    // 3. Copy-rename coalescing: `ADD R3, R0, R7; MOV R0, R3; SLT R4, c[1], R3;` -> eliminates MOV
+    const renameOut = optimizeNv40Instructions([
+      'ADD R3, R0.xxxx, R7.xxxx;',
+      'MOV R0, R3;',
+      'SLT R4, c[1].xxxx, R3.xxxx;',
+      'ADD o[COLR], R0, R4;',
+    ], 'fragment');
+    expect(renameOut.some((l) => l.startsWith('MOV R0, R3'))).toBe(false);
+    expect(renameOut.length).toBe(3);
+
+    // 4. Basic-block CSE eliminates duplicate pure ALU computation
+    const cseOut = optimizeNv40Instructions([
+      'ADD R2, f[TEX0], c[0].xxxx;',
+      'ADD R3, c[0].xxxx, f[TEX0];',
+      'MUL o[COLR], R2, R3;',
+    ], 'fragment');
+    expect(cseOut.filter((l) => l.startsWith('ADD ')).length).toBe(1);
+
+    // 5. Loop-Invariant Code Motion hoists pure loop-invariant expression before LOOP
+    const licmOut = optimizeNv40Instructions([
+      'MOV R0, c[0].xxxx;',
+      'LOOP c[1];',
+      'ADD R5, c[2].xxxx, R9.xxxx;',
+      'ADD R0, R0, R5;',
+      'ENDLOOP;',
+      'MOV o[COLR], R0;',
+    ], 'fragment');
+    const loopIdx = licmOut.findIndex((l) => l.startsWith('LOOP '));
+    const hoistIdx = licmOut.findIndex((l) => l.startsWith('ADD R5,'));
+    expect(hoistIdx).toBeGreaterThanOrEqual(0);
+    expect(hoistIdx).toBeLessThan(loopIdx);
+
+    // 6. Compile-time constant folding eliminates runtime normalize(vec3f(...))
+    const constFoldWgsl = `
+      @fragment
+      fn main(@location(0) n: vec3f) -> @location(0) vec4f {
+        let l = normalize(vec3f(-0.45, 0.85, 0.55));
+        let d = max(dot(n, l), 0.0);
+        return vec4f(d, d, d, 1.0);
+      }
+    `;
+    const cfFp = compileWgslToNv40(parseWgsl(constFoldWgsl), 'fragment');
+    expect(cfFp.asm).not.toContain('RSQ ');
+    expect(cfFp.instructionCount).toBeLessThanOrEqual(8);
+  });
+
+  test('Fragment Data Texture Packer packs 7x7x7 structured arrays into power-of-two 8x8x8 3D RGBA8 textures', () => {
+    let capturedDims: [number, number, number] = [0, 0, 0];
+    let capturedBytes: Uint8Array | null = null;
+    const prevBridge = globalThis.__tgpu;
+    globalThis.__tgpu = {
+      createTexture3D(w: number, h: number, depth: number, rgba: Uint8Array) {
+        capturedDims = [w, h, depth];
+        capturedBytes = new Uint8Array(rgba);
+        return 77;
+      },
+      updateTexture3D() {
+        return true;
+      },
+    } as unknown as typeof globalThis.__tgpu;
+
+    try {
+      const root = new PocketTgpuRoot(() => new Uint8Array(0));
+      const items = Array.from({ length: 7 * 7 * 7 }, (_, idx) => ({
+        active: idx % 2 === 0 ? 1 : 0,
+        v: idx % 256,
+      }));
+      const dt = root.createStorageDataTexture({
+        size: [7, 7, 7],
+        items,
+        packRgba: (item, out, off) => {
+          out[off] = item.v;
+          out[off + 1] = 128;
+          out[off + 2] = 64;
+          out[off + 3] = item.active ? 255 : 0;
+        },
+      });
+      expect(dt.dims).toBe(3);
+      expect(dt.logicalSize).toEqual([7, 7, 7]);
+      expect(dt.texSize).toEqual([8, 8, 8]);
+      expect(capturedDims).toEqual([8, 8, 8]);
+      expect(capturedBytes!.length).toBe(8 * 8 * 8 * 4);
+      // Verify voxel (0,0,0) packed at offset 0 and padding slice x=7 left zeroed
+      expect(capturedBytes![3]).toBe(255);
+      expect(capturedBytes![7 * 4 + 3]).toBe(0);
+    } finally {
+      globalThis.__tgpu = prevBridge;
+    }
   });
 });

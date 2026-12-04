@@ -12,15 +12,18 @@
 #const c[8] = 0.004 0.012 0.65 0.01
 #const c[9] = 0.99 0.25 2.0 1.6
 #const c[10] = 1.0 0.003921569 0.0000153787 0.0
-#const c[11] = 3.0 -2.0 0.86 1.08
-#const c[12] = 0.82 0.88 1.0 0.0
-#const c[13] = 0.015 0.04 1.05 32.0
-#const c[14] = 1.0 0.98 0.95 0.0
-#const c[15] = 0.22 0.26 0.38 0.0
-#const c[16] = 1.0 0.96 0.88 0.0
-#const c[17] = 1.0 0.97 0.92 0.0
-#const c[18] = 0.000001 0.45 0.045 1.442695
-#const c[19] = 0.05 0.08 0.14 0.0
+#const c[11] = 0.5 0.5 0.0 0.0
+#const c[12] = 3.0 -2.0 0.86 1.08
+#const c[13] = 0.82 0.88 1.0 0.0
+#const c[14] = 0.015 0.04 1.05 32.0
+#const c[15] = 1.0 0.98 0.95 0.0
+#const c[16] = 0.22 0.26 0.38 0.0
+#const c[17] = 1.0 0.96 0.88 0.0
+#const c[18] = 1.0 0.97 0.92 0.0
+#const c[19] = 0.000001 0.45 0.045 1.442695
+#const c[20] = 0.05 0.08 0.14 0.0
+#const c[21] = 0.0 0.0 0.0 0.0
+#const c[22] = 1.0 1.0 1.0 0.0
 MOV R0, f[TEX1];
 DP3 R2.x, f[TEX1], R0;
 MAX R2.x, R2.x, c[7].x;
@@ -84,26 +87,20 @@ ADD R6, R0.xxxx, -R7.xxxx;
 MOV R9.x, -R8.x;
 MOV R9.y, -R8.x;
 ADD R10, R3, R9;
-TEX R9, R10, texture[0], 2D;
-MOV R10, R9;
-MOV R9, R9.xyzz;
-DP3 R12, R9, c[10].xyzw;
+TEX R10, R10, texture[0], 2D;
+DP3 R12, R10.xyzz, c[10].xyzw;
 SGE R9, R12, R6.xxxx;
 MOV R10.x, R8.x;
 MOV R10.y, -R8.x;
 ADD R11, R3, R10;
-TEX R10, R11, texture[0], 2D;
-MOV R11, R10;
-MOV R10, R10.xyzz;
-DP3 R13, R10, c[10].xyzw;
+TEX R11, R11, texture[0], 2D;
+DP3 R13, R11.xyzz, c[10].xyzw;
 SGE R10, R13, R6.xxxx;
 MOV R11.x, -R8.x;
 MOV R11.y, R8.x;
 ADD R12, R3, R11;
-TEX R11, R12, texture[0], 2D;
-MOV R12, R11;
-MOV R11, R11.xyzz;
-DP3 R14, R11, c[10].xyzw;
+TEX R12, R12, texture[0], 2D;
+DP3 R14, R12.xyzz, c[10].xyzw;
 SGE R11, R14, R6.xxxx;
 MOV R12.x, R8.x;
 MOV R12.y, R8.x;
@@ -128,9 +125,9 @@ ADD R7, R3.xxxx, R3.yyyy;
 MUL R8, R7.xxxx, c[7].wwww;
 FRC R7, R8;
 MUL R8, R7.xxxx, c[9].zzzz;
-ADD R7, R6, c[7].wwww;
+ADD R7, R6, c[11].xyzw;
 FRC R9, R7;
-ADD R7, R9, -c[7].wwww;
+ADD R7, R9, -c[11].xyzw;
 MOV R9, |R7|;
 DDX R10, R6;
 DDY R11, R6;
@@ -143,8 +140,8 @@ ADD R16, R9.xxxx, -c[7].yyyy;
 MUL R16, R16, R15;
 MAX R16, R16, c[7].y;
 MIN R16, R16, c[7].z;
-MOV R17, c[11].x;
-MAD R14, R16, c[11].y, R17;
+MOV R17, c[12].x;
+MAD R14, R16, c[12].y, R17;
 MUL R13, R16, R16;
 MUL R13, R13, R14;
 ADD R10, c[7].zzzz, -R13.xxxx;
@@ -156,19 +153,19 @@ ADD R17, R9.yyyy, -c[7].yyyy;
 MUL R17, R17, R16;
 MAX R17, R17, c[7].y;
 MIN R17, R17, c[7].z;
-MOV R18, c[11].x;
-MAD R15, R17, c[11].y, R18;
+MOV R18, c[12].x;
+MAD R15, R17, c[12].y, R18;
 MUL R14, R17, R17;
 MUL R14, R14, R15;
 ADD R11, c[7].zzzz, -R14.xxxx;
 MAX R12, R10.xxxx, R11.xxxx;
-MOV R11, c[11].zzzz;
+MOV R11, c[12].zzzz;
 MUL R13, c[6].xyzz, R11.xxxx;
-MOV R11, c[11].wwww;
+MOV R11, c[12].wwww;
 MUL R14, c[6].xyzz, R11.xxxx;
 LRP R10.xyzw, R8.xxxx, R14, R13;
 MUL R11, R12.xxxx, c[9].yyyy;
-LRP R0, R11.xxxx, c[12].xyzw, R10;
+LRP R0, R11.xxxx, c[13].xyzw, R10;
 ELSE;
 MOV R6, f[TEX2].xxxx;
 ADD R7, c[7].zzzz, -R6.xxxx;
@@ -177,34 +174,32 @@ MOV R7, f[TEX2].yyyy;
 ADD R8, c[7].zzzz, -R7.xxxx;
 MIN R7, f[TEX2].yyyy, R8.xxxx;
 MIN R3, R6.xxxx, R7.xxxx;
-MOV R7, c[13].yyyy;
-ADD R9, R7.xxxx, -c[13].xxxx;
+MOV R7, c[14].yyyy;
+ADD R9, R7.xxxx, -c[14].xxxx;
 RCP R10.x, R9.x;
-ADD R11, R3, -c[13].xxxx;
+ADD R11, R3, -c[14].xxxx;
 MUL R11, R11, R10;
 MAX R11, R11, c[7].y;
 MIN R11, R11, c[7].z;
-MOV R12, c[11].x;
-MAD R9, R11, c[11].y, R12;
+MOV R12, c[12].x;
+MAD R9, R11, c[12].y, R12;
 MUL R8, R11, R11;
 MUL R8, R8, R9;
 ADD R6, c[7].zzzz, -R8.xxxx;
 MUL R7, R6.xxxx, c[9].yyyy;
-MOV R9, c[14].xyzw;
+MOV R9, c[15].xyzw;
 LRP R0, R7.xxxx, R9, c[6].xyzz;
 ENDIF;
-MUL R3, R0, c[15].xyzw;
-MUL R6, R0, c[16].xyzw;
-MUL R7, R5.xxxx, c[13].zzzz;
+MUL R3, R0, c[16].xyzw;
+MUL R6, R0, c[17].xyzw;
+MUL R7, R5.xxxx, c[14].zzzz;
 MUL R8, R6, R7.xxxx;
 DP3 R0, R1, R4;
-MOV R5, c[7].yyyy;
 MAX R6, R0.xxxx, c[7].yyyy;
-MAX R7, R6, c[18].x;
-POW R5.x, R7.x, c[13].w;
-MUL R0, R5.xxxx, c[18].yyyy;
-MUL R5, c[17].xyzw, R0.xxxx;
-ADD R0, R8, R5;
+MAX R7, R6, c[19].x;
+POW R5.x, R7.x, c[14].w;
+MUL R0, R5.xxxx, c[19].yyyy;
+MAD R0, c[18].xyzw, R0.xxxx, R8;
 MAD R0, R0, R2.xxxx, R3;
 MOV R1, f[TEX0].xzzz;
 MUL R4.xy, f[TEX0].xzzz, R1;
@@ -212,11 +207,10 @@ ADD R4.x, R4.x, R4.y;
 MAX R4.x, R4.x, c[7].x;
 RSQ R5.x, R4.x;
 MUL R3, R4.xxxx, R5.xxxx;
-MOV R1, -R3;
-MUL R3, -R3.xxxx, c[18].zzzz;
-MUL R4, R3, c[18].w;
+MUL R3, -R3.xxxx, c[19].zzzz;
+MUL R4, R3, c[19].w;
 EX2 R1.x, R4.x;
-LRP R4.xyzw, R1.xxxx, R0, c[19].xyzw;
+LRP R4.xyzw, R1.xxxx, R0, c[20].xyzw;
 MOV R5, c[7].wwww;
 SLT R6, R5.xxxx, c[4].wwww;
 LRP R3.xyzw, R6.xxxx, R4, R0;
@@ -224,8 +218,8 @@ MOV R0.x, R2.x;
 MOV R0.y, R2.x;
 MOV R0.z, R2.x;
 LRP R4.xyzw, c[5].wwww, R0, R3;
-MAX R3, R4, c[7].yyyy;
-MIN R3, R3, c[7].zzzz;
+MAX R3, R4, c[21].xyzw;
+MIN R3, R3, c[22].xyzw;
 MOV R0.x, R3.x;
 MOV R0.y, R3.y;
 MOV R0.z, R3.z;

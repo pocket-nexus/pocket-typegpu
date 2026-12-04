@@ -44,6 +44,7 @@ export const tgpu = {
   uniform: (_schema: any, _stage?: 'vertex' | 'fragment' | 'compute'): { $: any } => ({ $: {} }),
   storage: (_schema: any, _mode?: 'read' | 'read_write'): { $: any } => ({ $: [] }),
   texture2d: (): any => ({}),
+  texture3d: (): any => ({}),
   textureCube: (): any => ({}),
   sampler: (): any => ({}),
   slot: <T>(def: T): { $: T } => ({ $: def }),

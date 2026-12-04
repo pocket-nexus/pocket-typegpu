@@ -1,14 +1,16 @@
 /**
- * NV40 (PS3 RSX VP2.0 / FP2.0) Peephole Optimizer.
+ * NV40 (PS3 RSX VP2.0 / FP2.0) Code-Density Peephole Optimizer.
  *
  * Performs sound, fixed-point basic-block & whole-program liveness optimizations:
- * 1. Exact 32-bit register liveness analysis over structured IF/ELSE/ENDIF & LOOP/ENDLOOP/BRK CFG
+ * 1. Exact 4-channel (x,y,z,w) register liveness over structured IF/ELSE/ENDIF & LOOP/ENDLOOP/BRK CFG
  * 2. Self-MOV elimination (`MOV R0, R0;`)
- * 3. Forward MOV copy propagation (preserving NV40's 1-const/input-per-instruction limit & scalar swizzles)
- * 4. Redundant scalar broadcast elimination (`OP Rn.x, ...; MOV Rn, Rn.xxxx;` when only .x/.xxxx is read)
- * 5. Backward write-coalescing (`OP Rtmp, ...; MOV Rdst, Rtmp;` when Rtmp is dead)
- * 6. MUL + ADD -> MAD instruction fusion
- * 7. Dead store elimination (DSE)
+ * 3. Channel-aware Dead Store Elimination (DSE)
+ * 4. Forward MOV copy propagation (preserving NV40's 1-const/input-per-instruction limit & scalar swizzles)
+ * 5. Redundant scalar broadcast elimination (`OP Rn.x, ...; MOV Rn, Rn.xxxx;` when only .x/.xxxx is read)
+ * 6. Basic-block Common Subexpression Elimination (CSE) with commutative canonicalization
+ * 7. Backward write-coalescing + copy-rename (`OP Rtmp, ...; MOV Rdst, Rtmp; ... uses of Rtmp ...`)
+ * 8. Non-adjacent MUL + ADD -> MAD instruction fusion within basic blocks
+ * 9. Loop-Invariant Code Motion (LICM) for pure top-level loop expressions
  */
 
 interface Operand {
@@ -42,6 +44,13 @@ const COMPONENTWISE_OPS = new Set([
 const SAFE_OUTPUT_COALESCE_OPS = new Set([
   'MOV', 'ADD', 'MUL', 'MAD', 'LRP', 'MAX', 'MIN', 'FLR', 'FRC',
 ]);
+const PURE_CSE_OPS = new Set([
+  'MOV', 'ADD', 'MUL', 'MAD', 'LRP', 'MAX', 'MIN', 'DP3', 'DP4',
+  'FLR', 'FRC', 'SLT', 'SGE', 'SEQ', 'SNE', 'SIN', 'COS', 'RCP', 'RSQ', 'EX2', 'LG2', 'POW',
+]);
+const COMMUTATIVE_OPS = new Set(['ADD', 'MUL', 'MAX', 'MIN', 'DP3', 'DP4', 'SEQ', 'SNE']);
+
+const CH_IDX: Record<string, number> = { x: 0, y: 1, z: 2, w: 3 };
 
 function pad4(sw: string): string {
   if (!sw) return 'xyzw';
@@ -59,10 +68,9 @@ function isBroadcastSwizzle(sw: string): boolean {
 function composeSwizzle(srcSw: string, useSw: string): string {
   if (!useSw) return srcSw;
   const base = pad4(srcSw);
-  const idxMap: Record<string, number> = { x: 0, y: 1, z: 2, w: 3 };
   let out = '';
   for (let i = 0; i < useSw.length; i++) {
-    const idx = idxMap[useSw[i]!];
+    const idx = CH_IDX[useSw[i]!];
     if (idx === undefined) return useSw;
     out += base[idx]!;
   }
@@ -151,6 +159,43 @@ function isFullMask(mask: string): boolean {
   return mask === '' || mask === 'xyzw';
 }
 
+function dstWriteChannelBits(mask: string): number {
+  if (isFullMask(mask)) return 0b1111;
+  let bits = 0;
+  for (let i = 0; i < mask.length; i++) {
+    const idx = CH_IDX[mask[i]!];
+    if (idx !== undefined) bits |= 1 << idx;
+  }
+  return bits || 0b1111;
+}
+
+function srcReadChannelBits(ins: ParsedInstr, opnd: Operand): number {
+  const sw = pad4(opnd.swizzle);
+  let lanes = 0b1111;
+  if (SCALAR_SRC_OPS.has(ins.op)) {
+    lanes = 0b0001;
+  } else if (ins.op === 'DP3') {
+    lanes = 0b0111;
+  } else if (ins.op === 'DP4') {
+    lanes = 0b1111;
+  } else if (ins.op === 'TEX') {
+    const dim = ins.extraArgs[1];
+    lanes = dim === '2D' ? 0b0011 : dim === '3D' || dim === 'CUBE' ? 0b0111 : 0b1111;
+  } else if (ins.op === 'TXL') {
+    lanes = 0b1111;
+  } else if (COMPONENTWISE_OPS.has(ins.op) || ins.op === 'ADDC' || ins.op === 'DDX' || ins.op === 'DDY') {
+    lanes = dstWriteChannelBits(ins.dstMask);
+  }
+  let readBits = 0;
+  for (let lane = 0; lane < 4; lane++) {
+    if ((lanes & (1 << lane)) !== 0) {
+      const ch = CH_IDX[sw[lane]!];
+      if (ch !== undefined) readBits |= 1 << ch;
+    }
+  }
+  return readBits || 0b1111;
+}
+
 function isConstOrInput(op: Operand): boolean {
   return op.kind === 'const' || op.kind === 'input';
 }
@@ -167,23 +212,46 @@ function regBit(r: number): number {
   return r >= 0 && r < 32 ? (1 << r) : 0;
 }
 
+interface ChannelLiveness {
+  liveIn: [Int32Array, Int32Array, Int32Array, Int32Array];
+  liveOut: [Int32Array, Int32Array, Int32Array, Int32Array];
+}
+
+function isRegChannelsDeadAt(
+  liveOut: ChannelLiveness['liveOut'],
+  idx: number,
+  regNum: number,
+  chBits = 0b1111,
+): boolean {
+  const bit = regBit(regNum);
+  for (let ch = 0; ch < 4; ch++) {
+    if ((chBits & (1 << ch)) !== 0 && (liveOut[ch]![idx]! & bit) !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function regLiveAnyAt(liveArr: ChannelLiveness['liveIn'], idx: number): number {
+  return liveArr[0]![idx]! | liveArr[1]![idx]! | liveArr[2]![idx]! | liveArr[3]![idx]!;
+}
+
 /**
- * Exact backward fixed-point register liveness across structured NV40 control flow.
+ * Exact 4-channel (x,y,z,w) backward fixed-point register liveness across structured NV40 control flow.
  */
-function computeLiveness(instrs: ParsedInstr[]): { liveIn: Int32Array; liveOut: Int32Array } {
+function computeChannelLiveness(instrs: ParsedInstr[]): ChannelLiveness {
   const n = instrs.length;
   const succ: number[][] = Array.from({ length: n }, () => []);
 
-  // Match IF/ELSE/ENDIF and LOOP/ENDLOOP blocks
   const ifStack: { ifIdx: number; elseIdx: number }[] = [];
   const loopStack: number[] = [];
   const brkAt: { idx: number; loopIdx: number }[] = [];
 
-  const ifElseMap = new Map<number, number>(); // ifIdx -> elseIdx
-  const ifEndMap = new Map<number, number>(); // ifIdx -> endifIdx
-  const elseEndMap = new Map<number, number>(); // elseIdx -> endifIdx
-  const loopEndMap = new Map<number, number>(); // loopIdx -> endloopIdx
-  const endLoopStartMap = new Map<number, number>(); // endloopIdx -> loopIdx
+  const ifElseMap = new Map<number, number>();
+  const ifEndMap = new Map<number, number>();
+  const elseEndMap = new Map<number, number>();
+  const loopEndMap = new Map<number, number>();
+  const endLoopStartMap = new Map<number, number>();
 
   for (let i = 0; i < n; i++) {
     const op = instrs[i]!.op;
@@ -244,10 +312,8 @@ function computeLiveness(instrs: ParsedInstr[]): { liveIn: Int32Array; liveOut: 
       if (tgt !== undefined && tgt < n) succ[i]!.push(tgt);
       else if (i + 1 < n) succ[i]!.push(i + 1);
     } else if (op === 'KIL') {
-      // Discards fragment; conservatively still falls through or terminates
       if (i + 1 < n) succ[i]!.push(i + 1);
     } else {
-      // If next instruction is ELSE, jump over ELSE body to ENDIF!
       if (i + 1 < n && instrs[i + 1]!.op === 'ELSE') {
         const endIdx = elseEndMap.get(i + 1);
         if (endIdx !== undefined) succ[i]!.push(endIdx);
@@ -258,37 +324,57 @@ function computeLiveness(instrs: ParsedInstr[]): { liveIn: Int32Array; liveOut: 
     }
   }
 
-  const use = new Int32Array(n);
-  const defFull = new Int32Array(n);
+  const use: [Int32Array, Int32Array, Int32Array, Int32Array] = [
+    new Int32Array(n), new Int32Array(n), new Int32Array(n), new Int32Array(n),
+  ];
+  const def: [Int32Array, Int32Array, Int32Array, Int32Array] = [
+    new Int32Array(n), new Int32Array(n), new Int32Array(n), new Int32Array(n),
+  ];
+
   for (let i = 0; i < n; i++) {
     const ins = instrs[i]!;
-    let u = 0;
     for (const s of ins.srcs) {
-      if (s.kind === 'reg') u |= regBit(s.regNum);
+      if (s.kind === 'reg') {
+        const bit = regBit(s.regNum);
+        const rch = srcReadChannelBits(ins, s);
+        for (let ch = 0; ch < 4; ch++) {
+          if ((rch & (1 << ch)) !== 0) use[ch]![i] |= bit;
+        }
+      }
     }
-    use[i] = u;
-    if (!ins.isControl && ins.dst && ins.dst.kind === 'reg' && isFullMask(ins.dstMask)) {
-      defFull[i] = regBit(ins.dst.regNum);
+    if (!ins.isControl && ins.dst && ins.dst.kind === 'reg') {
+      const bit = regBit(ins.dst.regNum);
+      const wch = dstWriteChannelBits(ins.dstMask);
+      for (let ch = 0; ch < 4; ch++) {
+        if ((wch & (1 << ch)) !== 0) def[ch]![i] |= bit;
+      }
     }
   }
 
-  const liveIn = new Int32Array(n);
-  const liveOut = new Int32Array(n);
+  const liveIn: [Int32Array, Int32Array, Int32Array, Int32Array] = [
+    new Int32Array(n), new Int32Array(n), new Int32Array(n), new Int32Array(n),
+  ];
+  const liveOut: [Int32Array, Int32Array, Int32Array, Int32Array] = [
+    new Int32Array(n), new Int32Array(n), new Int32Array(n), new Int32Array(n),
+  ];
 
   let changed = true;
   let guard = 0;
   while (changed && guard++ < 64) {
     changed = false;
     for (let i = n - 1; i >= 0; i--) {
-      let out = 0;
-      for (const s of succ[i]!) {
-        out |= liveIn[s]!;
-      }
-      const inVal = use[i]! | (out & ~defFull[i]!);
-      if (out !== liveOut[i] || inVal !== liveIn[i]) {
-        liveOut[i] = out;
-        liveIn[i] = inVal;
-        changed = true;
+      const sList = succ[i]!;
+      for (let ch = 0; ch < 4; ch++) {
+        let out = 0;
+        for (let si = 0; si < sList.length; si++) {
+          out |= liveIn[ch]![sList[si]!]!;
+        }
+        const inVal = use[ch]![i]! | (out & ~def[ch]![i]!);
+        if (out !== liveOut[ch]![i] || inVal !== liveIn[ch]![i]) {
+          liveOut[ch]![i] = out;
+          liveIn[ch]![i] = inVal;
+          changed = true;
+        }
       }
     }
   }
@@ -302,15 +388,12 @@ function trySubstituteOperand(
   targetIns: ParsedInstr,
   srcIdx: number,
 ): Operand | null {
-  // Never propagate const/input into TEX/TXL/DDX/DDY
   if (REG_ONLY_SRC_OPS.has(targetIns.op) && movSrc.kind !== 'reg') {
     return null;
   }
-  // Never propagate neg/abs into TEX/TXL/DDX/DDY
   if (REG_ONLY_SRC_OPS.has(targetIns.op) && (movSrc.neg || movSrc.abs)) {
     return null;
   }
-  // Respect NV40 1-const/input-per-instruction rule
   if (isConstOrInput(movSrc)) {
     for (let k = 0; k < targetIns.srcs.length; k++) {
       if (k !== srcIdx && isConstOrInput(targetIns.srcs[k]!)) {
@@ -318,12 +401,10 @@ function trySubstituteOperand(
       }
     }
   }
-  // Never propagate input (f[...] / v[...]) into scalar transcendental ops (SIN/COS/POW/RCP/RSQ/EX2/LG2)
   if (SCALAR_SRC_OPS.has(targetIns.op) && movSrc.kind === 'input') {
     return null;
   }
 
-  // Compose modifiers safely
   let neg = false;
   let abs = false;
   if (useOp.abs) {
@@ -336,10 +417,8 @@ function trySubstituteOperand(
     neg = useOp.neg !== movSrc.neg;
     abs = false;
   }
-  // Conservatively avoid emitting `-|...|`
   if (neg && abs) return null;
 
-  // Compose swizzles, preserving 1-char scalar swizzle on scalar ops
   let swizzle = composeSwizzle(movSrc.swizzle, useOp.swizzle);
   if (SCALAR_SRC_OPS.has(targetIns.op) && swizzle.length !== 1) {
     swizzle = pad4(swizzle)[0]!;
@@ -355,8 +434,225 @@ function trySubstituteOperand(
   };
 }
 
+function canonicalCseKey(ins: ParsedInstr): string | null {
+  if (ins.isControl || !PURE_CSE_OPS.has(ins.op) || !ins.dst || ins.dst.kind !== 'reg') {
+    return null;
+  }
+  if (!isFullMask(ins.dstMask) && ins.dstMask !== 'x') {
+    return null;
+  }
+  const maskKey = isFullMask(ins.dstMask) ? 'full' : ins.dstMask;
+  const sStrs = ins.srcs.map(formatOperand);
+  if (COMMUTATIVE_OPS.has(ins.op) && sStrs.length === 2 && sStrs[0]! > sStrs[1]!) {
+    const tmp = sStrs[0]!;
+    sStrs[0] = sStrs[1]!;
+    sStrs[1] = tmp;
+  } else if (ins.op === 'MAD' && sStrs.length === 3 && sStrs[0]! > sStrs[1]!) {
+    const tmp = sStrs[0]!;
+    sStrs[0] = sStrs[1]!;
+    sStrs[1] = tmp;
+  }
+  return `${ins.op}|${maskKey}|${sStrs.join(',')}`;
+}
+
 /**
- * Run iterative NV40 peephole optimization passes on emitted assembly instructions.
+ * Basic-block Common Subexpression Elimination (CSE).
+ * Replaces duplicate pure ALU / constant-load computations within the same basic block
+ * with a cheap `MOV Rdst, Rprev;` (which copy-propagation + DSE then remove).
+ */
+function runBasicBlockCse(instrs: ParsedInstr[]): boolean {
+  let changed = false;
+  interface CseEntry {
+    reg: number;
+    mask: string;
+    srcRegMask: number;
+  }
+  const table = new Map<string, CseEntry>();
+
+  const invalidateReg = (r: number) => {
+    const bit = regBit(r);
+    for (const [k, entry] of table) {
+      if (entry.reg === r || (entry.srcRegMask & bit) !== 0) {
+        table.delete(k);
+      }
+    }
+  };
+
+  for (let i = 0; i < instrs.length; i++) {
+    const ins = instrs[i]!;
+    if (ins.isControl || ins.op === 'ADDC') {
+      table.clear();
+      continue;
+    }
+
+    const key = canonicalCseKey(ins);
+    if (key && ins.dst && ins.dst.kind === 'reg') {
+      const dstReg = ins.dst.regNum;
+      const existing = table.get(key);
+      if (existing && existing.reg !== dstReg && existing.mask === ins.dstMask) {
+        // Avoid replacing a plain reg-to-reg MOV with another reg-to-reg MOV
+        const alreadyRegMov =
+          ins.op === 'MOV' &&
+          ins.srcs.length === 1 &&
+          ins.srcs[0]!.kind === 'reg' &&
+          !ins.srcs[0]!.neg &&
+          !ins.srcs[0]!.abs &&
+          (ins.srcs[0]!.swizzle === '' || ins.srcs[0]!.swizzle === 'xyzw');
+        if (!alreadyRegMov) {
+          const sw = ins.dstMask === 'x' ? 'x' : '';
+          ins.op = 'MOV';
+          ins.srcs = [{
+            neg: false,
+            abs: false,
+            kind: 'reg',
+            regNum: existing.reg,
+            base: `R${existing.reg}`,
+            swizzle: sw,
+          }];
+          ins.extraArgs = [];
+          invalidateReg(dstReg);
+          changed = true;
+          continue;
+        }
+      }
+    }
+
+    // Invalidate entries clobbered by this instruction's destination
+    if (ins.dst && ins.dst.kind === 'reg') {
+      const dstReg = ins.dst.regNum;
+      let srcMask = 0;
+      for (const s of ins.srcs) {
+        if (s.kind === 'reg') srcMask |= regBit(s.regNum);
+      }
+      invalidateReg(dstReg);
+      if (key && (srcMask & regBit(dstReg)) === 0) {
+        // Only record non-trivial reg MOVs or const/input MOVs or ALU ops
+        const isPlainRegMov =
+          ins.op === 'MOV' &&
+          ins.srcs.length === 1 &&
+          ins.srcs[0]!.kind === 'reg' &&
+          !ins.srcs[0]!.neg &&
+          !ins.srcs[0]!.abs &&
+          (ins.srcs[0]!.swizzle === '' || ins.srcs[0]!.swizzle === 'xyzw');
+        if (!isPlainRegMov) {
+          table.set(key, { reg: dstReg, mask: ins.dstMask, srcRegMask: srcMask });
+        }
+      }
+    }
+  }
+
+  return changed;
+}
+
+/**
+ * Sound Loop-Invariant Code Motion (LICM) for pure top-level instructions in NV40 LOOP blocks.
+ */
+function runLoopInvariantCodeMotion(instrs: ParsedInstr[]): { instrs: ParsedInstr[]; changed: boolean } {
+  const { liveIn, liveOut } = computeChannelLiveness(instrs);
+  const loopPairs: { start: number; end: number }[] = [];
+  const stack: number[] = [];
+  for (let i = 0; i < instrs.length; i++) {
+    const op = instrs[i]!.op;
+    if (op === 'LOOP' || op === 'REP') stack.push(i);
+    else if (op === 'ENDLOOP' || op === 'ENDREP') {
+      const s = stack.pop();
+      if (s !== undefined) loopPairs.push({ start: s, end: i });
+    }
+  }
+  if (loopPairs.length === 0) return { instrs, changed: false };
+
+  // Process innermost loops first (smallest span)
+  loopPairs.sort((a, b) => (a.end - a.start) - (b.end - b.start));
+
+  for (const lp of loopPairs) {
+    let writtenMask = 0;
+    const writeCount = new Int32Array(32);
+    for (let k = lp.start + 1; k < lp.end; k++) {
+      const ins = instrs[k]!;
+      if (!ins.isControl && ins.dst && ins.dst.kind === 'reg') {
+        const r = ins.dst.regNum;
+        if (r >= 0 && r < 32) {
+          writtenMask |= regBit(r);
+          writeCount[r]++;
+        }
+      }
+    }
+
+    const liveInLoop = regLiveAnyAt(liveIn, lp.start);
+    const liveOutEnd = regLiveAnyAt(liveOut, lp.end);
+
+    let depth = 0;
+    let readBeforeHere = 0;
+    const toHoist: number[] = [];
+    const hoistedMask = new Set<number>();
+
+    for (let k = lp.start + 1; k < lp.end; k++) {
+      const ins = instrs[k]!;
+      if (ins.op === 'IF' || ins.op === 'LOOP' || ins.op === 'REP') {
+        depth++;
+      } else if (ins.op === 'ENDIF' || ins.op === 'ENDLOOP' || ins.op === 'ENDREP') {
+        if (depth > 0) depth--;
+      } else if (
+        depth === 0 &&
+        !ins.isControl &&
+        ins.op !== 'ADDC' &&
+        !REG_ONLY_SRC_OPS.has(ins.op) &&
+        ins.dst &&
+        ins.dst.kind === 'reg' &&
+        isFullMask(ins.dstMask)
+      ) {
+        const r = ins.dst.regNum;
+        const rBit = regBit(r);
+        let srcsInvariant = true;
+        for (const s of ins.srcs) {
+          if (s.kind === 'reg') {
+            if ((writtenMask & regBit(s.regNum)) !== 0 && !hoistedMask.has(s.regNum)) {
+              srcsInvariant = false;
+              break;
+            }
+          }
+        }
+        if (
+          srcsInvariant &&
+          r >= 0 &&
+          r < 32 &&
+          writeCount[r] === 1 &&
+          (liveInLoop & rBit) === 0 &&
+          (liveOutEnd & rBit) === 0 &&
+          (readBeforeHere & rBit) === 0
+        ) {
+          toHoist.push(k);
+          hoistedMask.add(r);
+          continue;
+        }
+      }
+
+      for (const s of ins.srcs) {
+        if (s.kind === 'reg') readBeforeHere |= regBit(s.regNum);
+      }
+    }
+
+    if (toHoist.length > 0) {
+      const hoistSet = new Set(toHoist);
+      const hoisted = toHoist.map((idx) => instrs[idx]!);
+      const next: ParsedInstr[] = [];
+      for (let i = 0; i < instrs.length; i++) {
+        if (i === lp.start) {
+          next.push(...hoisted);
+        }
+        if (!hoistSet.has(i)) {
+          next.push(instrs[i]!);
+        }
+      }
+      return { instrs: next, changed: true };
+    }
+  }
+
+  return { instrs, changed: false };
+}
+
+/**
+ * Run iterative NV40 peephole & code-density optimization passes on emitted assembly instructions.
  */
 export function optimizeNv40Instructions(
   rawLines: string[],
@@ -364,7 +660,7 @@ export function optimizeNv40Instructions(
 ): string[] {
   let instrs = rawLines.map(parseLine);
 
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < 14; pass++) {
     let changed = false;
 
     // 1. Remove trivial self-MOVs: `MOV Rn, Rn;`
@@ -389,10 +685,10 @@ export function optimizeNv40Instructions(
     }
     instrs = afterSelf;
 
-    // Compute exact liveness for this pass
-    const { liveOut } = computeLiveness(instrs);
+    // Compute exact 4-channel liveness for this pass
+    const { liveOut } = computeChannelLiveness(instrs);
 
-    // 2. Dead Store Elimination (DSE)
+    // 2. Channel-aware Dead Store Elimination (DSE)
     const afterDse: ParsedInstr[] = [];
     for (let i = 0; i < instrs.length; i++) {
       const ins = instrs[i]!;
@@ -401,7 +697,7 @@ export function optimizeNv40Instructions(
         ins.op !== 'ADDC' &&
         ins.dst &&
         ins.dst.kind === 'reg' &&
-        (liveOut[i]! & regBit(ins.dst.regNum)) === 0
+        isRegChannelsDeadAt(liveOut, i, ins.dst.regNum, dstWriteChannelBits(ins.dstMask))
       ) {
         changed = true;
         continue;
@@ -410,7 +706,7 @@ export function optimizeNv40Instructions(
     }
     if (afterDse.length !== instrs.length) {
       instrs = afterDse;
-      continue; // Recompute liveness immediately after DSE
+      continue;
     }
 
     // 3. Forward MOV Copy Propagation within basic blocks
@@ -434,7 +730,6 @@ export function optimizeNv40Instructions(
         const next = instrs[j]!;
         if (next.isControl) break;
 
-        // Try substituting dstReg in next's sources
         for (let k = 0; k < next.srcs.length; k++) {
           const opnd = next.srcs[k]!;
           if (opnd.kind === 'reg' && opnd.regNum === dstReg) {
@@ -446,7 +741,6 @@ export function optimizeNv40Instructions(
           }
         }
 
-        // Stop if next writes dstReg or src's register
         if (next.dst && next.dst.kind === 'reg') {
           if (next.dst.regNum === dstReg) break;
           if (src.kind === 'reg' && next.dst.regNum === src.regNum) break;
@@ -455,8 +749,6 @@ export function optimizeNv40Instructions(
     }
 
     // 4. Scalar Broadcast Elimination: `OP Rn.x, ...; MOV Rn, Rn.xxxx;`
-    // If all subsequent reads of Rn in this block only read `.x` or `.xxxx` and Rn is overwritten
-    // (or dead at block exit), the broadcast MOV is completely redundant!
     const deadBroadcast = new Set<number>();
     for (let i = 0; i + 1 < instrs.length; i++) {
       const prod = instrs[i]!;
@@ -482,28 +774,8 @@ export function optimizeNv40Instructions(
       }
 
       const r = prod.dst.regNum;
-      let canDelete = true;
-      let killedInBlock = false;
-      let lastIdx = i + 1;
-      for (let j = i + 2; j < instrs.length; j++) {
-        const cur = instrs[j]!;
-        if (cur.isControl) break;
-        lastIdx = j;
-        for (const s of cur.srcs) {
-          if (s.kind === 'reg' && s.regNum === r) {
-            if (s.swizzle !== 'x' && s.swizzle !== 'xxxx') {
-              canDelete = false;
-              break;
-            }
-          }
-        }
-        if (!canDelete) break;
-        if (cur.dst && cur.dst.kind === 'reg' && cur.dst.regNum === r && isFullMask(cur.dstMask)) {
-          killedInBlock = true;
-          break;
-        }
-      }
-      if (canDelete && (killedInBlock || (liveOut[lastIdx]! & regBit(r)) === 0)) {
+      // With 4-channel liveness, if only .x is ever live after bcast, bcast is dead for .yzw!
+      if (isRegChannelsDeadAt(liveOut, i + 1, r, 0b1110)) {
         deadBroadcast.add(i + 1);
         changed = true;
       }
@@ -513,8 +785,8 @@ export function optimizeNv40Instructions(
       continue;
     }
 
-    // 5. Backward Write-Coalescing & MUL+ADD -> MAD Fusion
-    const { liveOut: lo2 } = computeLiveness(instrs);
+    // 5. Backward Write-Coalescing + Copy-Rename
+    const { liveOut: lo2 } = computeChannelLiveness(instrs);
     const removed = new Set<number>();
 
     for (let i = 0; i + 1 < instrs.length; i++) {
@@ -526,10 +798,9 @@ export function optimizeNv40Instructions(
       if (!a.dst || a.dst.kind !== 'reg') continue;
 
       const tmpReg = a.dst.regNum;
-      const tmpDeadAfterB = (lo2[i + 1]! & regBit(tmpReg)) === 0;
-      if (!tmpDeadAfterB) continue;
+      const tmpChs = dstWriteChannelBits(a.dstMask);
+      const tmpDeadAfterB = isRegChannelsDeadAt(lo2, i + 1, tmpReg, tmpChs);
 
-      // 5a. Producer -> MOV Rdst, Rtmp (full write)
       if (
         b.op === 'MOV' &&
         b.dst &&
@@ -540,8 +811,10 @@ export function optimizeNv40Instructions(
         !b.srcs[0]!.abs
       ) {
         const srcSw = b.srcs[0]!.swizzle;
-        // Full-register coalesce: `OP Rtmp, ...; MOV Rdst, Rtmp;`
+
+        // 5a. Adjacent dead-temp full-register coalesce: `OP Rtmp, ...; MOV Rdst, Rtmp;`
         if (
+          tmpDeadAfterB &&
           isFullMask(a.dstMask) &&
           isFullMask(b.dstMask) &&
           (srcSw === '' || srcSw === 'xyzw') &&
@@ -555,8 +828,9 @@ export function optimizeNv40Instructions(
           continue;
         }
 
-        // Single-component coalesce: `OP Rtmp[.x], ...; MOV Rdst.<ch>, Rtmp.x;`
+        // 5b. Adjacent dead-temp single-component coalesce: `OP Rtmp[.x], ...; MOV Rdst.<ch>, Rtmp.x;`
         if (
+          tmpDeadAfterB &&
           b.dst.kind === 'reg' &&
           b.dstMask.length === 1 &&
           (srcSw === 'x' || srcSw === 'xxxx')
@@ -575,58 +849,63 @@ export function optimizeNv40Instructions(
             continue;
           }
         }
-      }
 
-      // 5b. MUL + ADD -> MAD fusion
-      if (
-        a.op === 'MUL' &&
-        b.op === 'ADD' &&
-        isFullMask(a.dstMask) &&
-        a.srcs.length === 2 &&
-        b.srcs.length === 2 &&
-        b.dst &&
-        b.dst.kind === 'reg'
-      ) {
-        const b0 = b.srcs[0]!;
-        const b1 = b.srcs[1]!;
-        let mulSide = -1;
-        let other: Operand | null = null;
-        let negMul = false;
-
-        const matchesTmp = (op: Operand) =>
-          op.kind === 'reg' &&
-          op.regNum === tmpReg &&
-          !op.abs &&
-          (op.swizzle === '' ||
-            op.swizzle === 'xyzw' ||
-            (op.swizzle === 'xxxx' && a.srcs.every((s) => isBroadcastSwizzle(s.swizzle))));
-
-        if (matchesTmp(b0) && !matchesTmp(b1)) {
-          mulSide = 0;
-          other = b1;
-          negMul = b0.neg;
-        } else if (matchesTmp(b1) && !matchesTmp(b0)) {
-          mulSide = 1;
-          other = b0;
-          negMul = b1.neg;
-        }
-
-        if (mulSide >= 0 && other) {
-          const s0 = { ...a.srcs[0]! };
-          const s1 = { ...a.srcs[1]! };
-          const s2 = { ...other };
-          let ok = true;
-          if (negMul) {
-            if (!s0.abs) s0.neg = !s0.neg;
-            else if (!s1.abs) s1.neg = !s1.neg;
-            else ok = false;
+        // 5c. Copy-Rename Coalescing when Rtmp is briefly reused after `MOV Rdst, Rtmp`
+        // Example: `ADD R3, R0.xxxx, R7.xxxx; MOV R0, R3; SLT R4, c[10].wwww, R3.xxxx;`
+        //       -> `ADD R0, R0.xxxx, R7.xxxx; SLT R4, c[10].wwww, R0.xxxx;`
+        if (
+          !tmpDeadAfterB &&
+          isFullMask(a.dstMask) &&
+          isFullMask(b.dstMask) &&
+          b.dst.kind === 'reg' &&
+          b.dst.regNum !== tmpReg &&
+          (srcSw === '' || srcSw === 'xyzw')
+        ) {
+          const dstReg = b.dst.regNum;
+          let endIdx = -1;
+          for (let j = i + 2; j < instrs.length; j++) {
+            const cur = instrs[j]!;
+            if (cur.isControl) break;
+            if (isRegChannelsDeadAt(lo2, j, tmpReg, 0b1111)) {
+              endIdx = j;
+              break;
+            }
+            // If tmpReg is fully overwritten at j, j's sources are the last possible reads of old tmpReg
+            if (cur.dst && cur.dst.kind === 'reg' && cur.dst.regNum === tmpReg && isFullMask(cur.dstMask)) {
+              endIdx = j;
+              break;
+            }
+            // Cannot continue past a write to dstReg
+            if (cur.dst && cur.dst.kind === 'reg' && cur.dst.regNum === dstReg) {
+              break;
+            }
           }
-          if (ok && countConstOrInput([s0, s1, s2]) <= 1) {
-            b.op = 'MAD';
-            b.srcs = [s0, s1, s2];
-            removed.add(i);
-            changed = true;
-            continue;
+          if (endIdx >= i + 2) {
+            // Double check dstReg wasn't modified strictly before endIdx
+            let ok = true;
+            for (let j = i + 2; j < endIdx; j++) {
+              const cur = instrs[j]!;
+              if (cur.dst && cur.dst.kind === 'reg' && cur.dst.regNum === dstReg) {
+                ok = false;
+                break;
+              }
+            }
+            if (ok) {
+              a.dst = { ...b.dst };
+              a.dstMask = b.dstMask;
+              for (let j = i + 2; j <= endIdx; j++) {
+                const cur = instrs[j]!;
+                for (let k = 0; k < cur.srcs.length; k++) {
+                  const s = cur.srcs[k]!;
+                  if (s.kind === 'reg' && s.regNum === tmpReg) {
+                    cur.srcs[k] = { ...s, regNum: dstReg, base: `R${dstReg}` };
+                  }
+                }
+              }
+              removed.add(i + 1);
+              changed = true;
+              continue;
+            }
           }
         }
       }
@@ -634,6 +913,127 @@ export function optimizeNv40Instructions(
 
     if (removed.size > 0) {
       instrs = instrs.filter((_, idx) => !removed.has(idx));
+      continue;
+    }
+
+    // 6. Non-adjacent MUL + ADD -> MAD Fusion within basic blocks
+    const { liveOut: lo3 } = computeChannelLiveness(instrs);
+    const mulRemoved = new Set<number>();
+    const fusedTargets = new Set<number>();
+
+    for (let i = 0; i < instrs.length; i++) {
+      if (mulRemoved.has(i) || fusedTargets.has(i)) continue;
+      const a = instrs[i]!;
+      if (
+        a.isControl ||
+        a.op !== 'MUL' ||
+        !isFullMask(a.dstMask) ||
+        a.srcs.length !== 2 ||
+        !a.dst ||
+        a.dst.kind !== 'reg'
+      ) {
+        continue;
+      }
+
+      const tmpReg = a.dst.regNum;
+      let aSrcMask = 0;
+      for (const s of a.srcs) {
+        if (s.kind === 'reg') aSrcMask |= regBit(s.regNum);
+      }
+
+      for (let j = i + 1; j < instrs.length; j++) {
+        const b = instrs[j]!;
+        if (b.isControl) break;
+        if (fusedTargets.has(j)) break;
+
+        let usesTmp = false;
+        for (const s of b.srcs) {
+          if (s.kind === 'reg' && s.regNum === tmpReg) {
+            usesTmp = true;
+            break;
+          }
+        }
+
+        if (usesTmp) {
+          if (
+            b.op === 'ADD' &&
+            b.srcs.length === 2 &&
+            b.dst &&
+            (b.dst.kind === 'reg' || (b.dst.kind === 'output' && stage === 'fragment')) &&
+            isRegChannelsDeadAt(lo3, j, tmpReg, 0b1111)
+          ) {
+            const b0 = b.srcs[0]!;
+            const b1 = b.srcs[1]!;
+            const allAIsBroadcast = a.srcs.every((s) => isBroadcastSwizzle(s.swizzle));
+            const matchesTmp = (op: Operand) =>
+              op.kind === 'reg' &&
+              op.regNum === tmpReg &&
+              !op.abs &&
+              (op.swizzle === '' ||
+                op.swizzle === 'xyzw' ||
+                (op.swizzle === 'xxxx' && (allAIsBroadcast || b.dstMask === 'x')));
+
+            let mulSide = -1;
+            let other: Operand | null = null;
+            let negMul = false;
+
+            if (matchesTmp(b0) && !(b1.kind === 'reg' && b1.regNum === tmpReg)) {
+              mulSide = 0;
+              other = b1;
+              negMul = b0.neg;
+            } else if (matchesTmp(b1) && !(b0.kind === 'reg' && b0.regNum === tmpReg)) {
+              mulSide = 1;
+              other = b0;
+              negMul = b1.neg;
+            }
+
+            if (mulSide >= 0 && other) {
+              const s0 = { ...a.srcs[0]! };
+              const s1 = { ...a.srcs[1]! };
+              const s2 = { ...other };
+              let ok = true;
+              if (negMul) {
+                if (!s0.abs) s0.neg = !s0.neg;
+                else if (!s1.abs) s1.neg = !s1.neg;
+                else ok = false;
+              }
+              if (ok && countConstOrInput([s0, s1, s2]) <= 1) {
+                b.op = 'MAD';
+                b.srcs = [s0, s1, s2];
+                mulRemoved.add(i);
+                fusedTargets.add(j);
+                changed = true;
+              }
+            }
+          }
+          break; // tmpReg was read; stop scanning
+        }
+
+        // Stop if intermediate instruction clobbers tmpReg or any source of MUL
+        if (b.dst && b.dst.kind === 'reg') {
+          if (b.dst.regNum === tmpReg) break;
+          if ((aSrcMask & regBit(b.dst.regNum)) !== 0) break;
+        }
+      }
+    }
+
+    if (mulRemoved.size > 0) {
+      instrs = instrs.filter((_, idx) => !mulRemoved.has(idx));
+      continue;
+    }
+
+    // 7. Basic-block CSE
+    if (runBasicBlockCse(instrs)) {
+      changed = true;
+      continue;
+    }
+
+    // 8. Loop-Invariant Code Motion (LICM)
+    const licm = runLoopInvariantCodeMotion(instrs);
+    if (licm.changed) {
+      instrs = licm.instrs;
+      changed = true;
+      continue;
     }
 
     if (!changed) break;

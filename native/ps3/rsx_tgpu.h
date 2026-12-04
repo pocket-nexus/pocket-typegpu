@@ -151,6 +151,13 @@ uint32_t tgpu_rsx_create_cube_texture(tgpu_rsx *eng, uint32_t size,
 bool tgpu_rsx_upload_cube_texture(tgpu_rsx *eng, uint32_t tex_id,
                                   const uint8_t *faces_rgba, uint32_t total_len);
 
+/* Hardware RSX 3D Volume Texture (width*height*depth RGBA8; each dim power-of-2; 3D Morton swizzled). */
+uint32_t tgpu_rsx_create_texture_3d(tgpu_rsx *eng, uint32_t width, uint32_t height, uint32_t depth,
+                                    const uint8_t *rgba, uint32_t total_len,
+                                    bool linear, bool repeat);
+bool tgpu_rsx_upload_texture_3d(tgpu_rsx *eng, uint32_t tex_id,
+                                const uint8_t *rgba, uint32_t total_len);
+
 /* User Offscreen Render Target (RGBA8 color + optional Z24S8 depth/stencil).
  * Returns 1-based rt_id or 0, and outputs a 1-based tex_id usable on sampler unit 0..3. */
 uint32_t tgpu_rsx_create_render_target(tgpu_rsx *eng, uint32_t width, uint32_t height,

@@ -174,5 +174,45 @@
   {
     "key": "shaders/shadow_main.fpo",
     "file": "../generated/shaders/shadow_main.fpo"
+  },
+  {
+    "key": "shaders/box_raytracing.vpo",
+    "file": "../generated/shaders/box_raytracing.vpo"
+  },
+  {
+    "key": "shaders/box_raytracing.fpo",
+    "file": "../generated/shaders/box_raytracing.fpo"
+  },
+  {
+    "key": "shaders/triplanar_mapping.vpo",
+    "file": "../generated/shaders/triplanar_mapping.vpo"
+  },
+  {
+    "key": "shaders/triplanar_mapping.fpo",
+    "file": "../generated/shaders/triplanar_mapping.fpo"
+  },
+  {
+    "key": "shaders/blur_scene.vpo",
+    "file": "../generated/shaders/blur_scene.vpo"
+  },
+  {
+    "key": "shaders/blur_scene.fpo",
+    "file": "../generated/shaders/blur_scene.fpo"
+  },
+  {
+    "key": "shaders/blur_horiz.vpo",
+    "file": "../generated/shaders/blur_horiz.vpo"
+  },
+  {
+    "key": "shaders/blur_horiz.fpo",
+    "file": "../generated/shaders/blur_horiz.fpo"
+  },
+  {
+    "key": "shaders/blur_composite.vpo",
+    "file": "../generated/shaders/blur_composite.vpo"
+  },
+  {
+    "key": "shaders/blur_composite.fpo",
+    "file": "../generated/shaders/blur_composite.fpo"
   }
 ]

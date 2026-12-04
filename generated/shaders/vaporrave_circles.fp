@@ -4,25 +4,25 @@
 #var float4 uC1 : : c[1] : -1 : 1
 #const c[2] = 2.0 1.0 1e-12 0.0
 #const c[3] = 0.0 2.0 -1.0 0.0
-#const c[4] = 52 0 1 0
-#const c[5] = 0.0 6.0 12.0 0.0
-#const c[6] = 0.3 0.7 3.0 0.85
-#const c[7] = 1.2 0.5 1.15 0.6
-#const c[8] = 0.45 0.35 1.9 2.1
-#const c[9] = 1.7 2.7 2.3 1.5
-#const c[10] = 0.55 1.442695 0.02 19.0
-#const c[11] = 0.025 12.0 5.0 1.35
-#const c[12] = 0.5 0.5 0.0 0.0
-#const c[13] = 0.92 0.21 0.96 0.0
-#const c[14] = 0.1 0.0 0.2 1.0
-#const c[15] = 0.28 0.0 0.54 1.0
-#const c[16] = 0.24 0.0 0.0 0.0
+#const c[4] = 0.0 0.0 0.0 0.0
+#const c[5] = 52 0 1 0
+#const c[6] = 0.0 6.0 12.0 0.0
+#const c[7] = 0.3 0.7 3.0 0.85
+#const c[8] = 1.2 0.5 1.15 0.6
+#const c[9] = 0.45 0.35 1.9 2.1
+#const c[10] = 1.7 2.7 2.3 1.5
+#const c[11] = 0.55 1.442695 0.02 19.0
+#const c[12] = 0.025 12.0 -5.0 1.35
+#const c[13] = 0.5 0.5 0.0 0.0
+#const c[14] = 0.92 0.21 0.96 0.0
+#const c[15] = 0.1 0.0 0.2 1.0
+#const c[16] = 0.28 0.0 0.54 1.0
+#const c[17] = 0.24 0.0 0.0 0.0
 MOV R1, c[2].xxxx;
 MUL R2, f[TEX0], R1.xxxx;
 ADD R0, R2, -c[2].yyyy;
 MUL R1, R0.xxxx, c[0].wwww;
-MOV R0.x, R1.x;
-MOV R1.x, R0.x;
+MOV R1.x, R1.x;
 MOV R1.y, R0.y;
 MOV R1.z, c[2].y;
 DP3 R3.x, R1, R1;
@@ -30,93 +30,87 @@ MAX R3.x, R3.x, c[2].z;
 RSQ R4.x, R3.x;
 MUL R2, R1, R4.xxxx;
 MOV R0, c[2].wwww;
-MOV R1, c[2].wwww;
-MOV R3, c[2].wwww;
+MOV R1, c[4].xyzw;
+MOV R3, R0;
 MOV R4, c[3].xyzw;
-MOV R5, c[2].wwww;
-LOOP c[4];
+MOV R5, R0;
+LOOP c[5];
 MAD R7, R2, R0.xxxx, c[3].xyzw;
 ADD R6, R7.yyyy, c[2].yyyy;
-ADD R9, R7, -c[5].xyzw;
+ADD R9, R7, -c[6].xyzw;
 MOV R10, -c[0].yyyy;
-MUL R8, R10.xxxx, c[6].xxxx;
+MUL R8, R10.xxxx, c[7].xxxx;
 COS R10.x, R8.x;
 MOV R11, -c[0].yyyy;
-MUL R8, R11.xxxx, c[6].xxxx;
+MUL R8, R11.xxxx, c[7].xxxx;
 SIN R11.x, R8.x;
-MUL R12, R9.xxxx, R10.xxxx;
-MAD R8.x, -R9.yyyy, R11.xxxx, R12.xxxx;
-MUL R12, R9.xxxx, R11.xxxx;
-MAD R8.y, R9.yyyy, R10.xxxx, R12.xxxx;
+MUL R13, R9.yyyy, R11.xxxx;
+MAD R8.x, R9.xxxx, R10.xxxx, -R13.xxxx;
+MUL R13, R9.yyyy, R10.xxxx;
+MAD R8.y, R9.xxxx, R11.xxxx, R13.xxxx;
 MOV R8.z, R9.z;
 MOV R10, -c[0].yyyy;
-MUL R9, R10.xxxx, c[6].yyyy;
+MUL R9, R10.xxxx, c[7].yyyy;
 COS R10.x, R9.x;
 MOV R11, -c[0].yyyy;
-MUL R9, R11.xxxx, c[6].yyyy;
+MUL R9, R11.xxxx, c[7].yyyy;
 SIN R11.x, R9.x;
 MOV R9.x, R8.x;
-MUL R12, R8.yyyy, R10.xxxx;
-MAD R9.y, -R8.zzzz, R11.xxxx, R12.xxxx;
-MUL R12, R8.yyyy, R11.xxxx;
+MUL R13, R8.zzzz, R11.xxxx;
+MAD R9.y, R8.yyyy, R10.xxxx, -R13.xxxx;
 MUL R13, R8.zzzz, R10.xxxx;
-ADD R9.z, R12.xxxx, R13.xxxx;
+MAD R9.z, R8.yyyy, R11.xxxx, R13.xxxx;
 SIN R10.x, c[0].y;
-MUL R8, R10.xxxx, c[6].wwww;
-ADD R10, c[6].zzzz, R8.xxxx;
+MUL R8, R10.xxxx, c[7].wwww;
+ADD R10, c[7].zzzz, R8.xxxx;
 DP3 R11.x, R9, R9;
 MAX R11.x, R11.x, c[2].z;
 RSQ R12.x, R11.x;
 MAD R11, R11.xxxx, R12.xxxx, -R10.xxxx;
 MOV R8, c[2].wwww;
-SLT R12, R11.xxxx, c[7].xxxx;
-ADDC RC.x, R12.x, -c[7].y;
+SLT R12, R11.xxxx, c[8].xxxx;
+ADDC RC.x, R12.x, -c[8].y;
 IF GT.x;
-MUL R12, R9, c[7].zzzz;
-MOV R15, c[7].wwww;
+MOV R15, c[8].wwww;
 MUL R13.x, c[0].yyyy, R15.xxxx;
 MOV R15, -c[0].yyyy;
-MUL R13.y, R15.xxxx, c[8].xxxx;
-MOV R15, c[8].yyyy;
+MUL R13.y, R15.xxxx, c[9].xxxx;
+MOV R15, c[9].yyyy;
 MUL R13.z, c[0].yyyy, R15.xxxx;
-ADD R14, R12, R13;
-MUL R10, R14.xxxx, c[8].zzzz;
-MUL R12, R14.yyyy, c[8].wwww;
-MAD R15, R14.zzzz, c[9].xxxx, R12.xxxx;
+MAD R14, R9, c[8].zzzz, R13;
+MUL R13, R14.zzzz, c[10].xxxx;
+MAD R15, R14.yyyy, c[9].wwww, R13.xxxx;
 COS R12.x, R15.x;
-ADD R13, R10.xxxx, R12.xxxx;
+MAD R13, R14.xxxx, c[9].zzzz, R12.xxxx;
 SIN R10.x, R13.x;
-MUL R12, R14.yyyy, c[9].yyyy;
-MUL R13, R14.zzzz, c[9].zzzz;
-MAD R16, R14.xxxx, c[9].wwww, R13.xxxx;
+MUL R15, R14.xxxx, c[10].wwww;
+MAD R16, R14.zzzz, c[10].zzzz, R15.xxxx;
 SIN R13.x, R16.x;
-ADD R15, R12.xxxx, -R13.xxxx;
+MAD R15, R14.yyyy, c[10].yyyy, -R13.xxxx;
 COS R12.x, R15.x;
-MUL R13, R10.xxxx, c[10].xxxx;
-MAD R15, R12.xxxx, c[8].xxxx, R13.xxxx;
-MUL R8, R15.xxxx, c[10].xxxx;
+MUL R14, R12.xxxx, c[9].xxxx;
+MAD R15, R10.xxxx, c[11].xxxx, R14.xxxx;
+MUL R8, R15.xxxx, c[11].xxxx;
 ENDIF;
 ADD R9, R11.xxxx, R8.xxxx;
 MIN R8, R6.xxxx, R9.xxxx;
 MAX R11, R9.xxxx, c[2].wwww;
-MOV R10, -R11;
-MUL R11, -R11.xxxx, c[7].zzzz;
-MUL R12, R11, c[10].y;
+MUL R11, -R11.xxxx, c[8].zzzz;
+MUL R12, R11, c[11].y;
 EX2 R10.x, R12.x;
 MAD R1, c[1].xyzz, R10.xxxx, R1;
-MAX R11, R8.xxxx, c[10].zzzz;
-ADD R10, R0.xxxx, R11.xxxx;
-MOV R0, R10;
-SLT R11, c[10].wwww, R10.xxxx;
-ADDC RC.x, R11.x, -c[7].y;
+MAX R11, R8.xxxx, c[11].zzzz;
+ADD R0, R0.xxxx, R11.xxxx;
+SLT R11, c[11].wwww, R0.xxxx;
+ADDC RC.x, R11.x, -c[8].y;
 IF GT.x;
-MOV R0, c[10].wwww;
-MUL R10, R2, c[10].wwww;
+MOV R0, c[11].wwww;
+MUL R10, R2, c[11].wwww;
 ADD R4, c[3].xyzw, R10;
 BRK (TR);
 ENDIF;
-SLT R11, R8.xxxx, c[11].xxxx;
-ADDC RC.x, R11.x, -c[7].y;
+SLT R11, R8.xxxx, c[12].xxxx;
+ADDC RC.x, R11.x, -c[8].y;
 IF GT.x;
 MOV R4, R7;
 SGE R10, R6.xxxx, R9.xxxx;
@@ -128,44 +122,42 @@ ADD R5, R5.xxxx, c[2].yyyy;
 ENDLOOP;
 MOV R5, R4.xzzz;
 COS R7.x, c[0].x;
-MOV R6, c[0].xxxx;
 SIN R8.x, c[0].x;
 MOV R8, R8.xxxx;
 MOV R6.x, R4.x;
-ADD R6.y, R4.zzzz, -c[11].yyyy;
-MUL R9, R6.xxxx, R7.xxxx;
-MAD R5.x, -R6.yyyy, R8.xxxx, R9.xxxx;
-MUL R9, R6.xxxx, R8.xxxx;
-MAD R5.y, R6.yyyy, R7.xxxx, R9.xxxx;
-RCP R8.x, c[7].x;
-RCP R8.y, c[7].x;
+ADD R6.y, R4.zzzz, -c[12].yyyy;
+MUL R10, R6.yyyy, R8.xxxx;
+MAD R5.x, R6.xxxx, R7.xxxx, -R10.xxxx;
+MUL R10, R6.yyyy, R7.xxxx;
+MAD R5.y, R6.xxxx, R8.xxxx, R10.xxxx;
+RCP R8.x, c[8].x;
+RCP R8.y, c[8].x;
 MUL R7, R5, R8;
 FRC R6, R7;
-ADD R5, c[12].xyzw, -R6;
-MUL R6, R5.xxxx, R5.xxxx;
-MAD R8, R5.yyyy, R5.yyyy, R6.xxxx;
+ADD R5, c[13].xyzw, -R6;
+MUL R7, R5.yyyy, R5.yyyy;
+MAD R8, R5.xxxx, R5.xxxx, R7.xxxx;
 MAX R7, R8, c[2].z;
 RSQ R6.x, R7.x;
 MUL R6.x, R7.x, R6.x;
-MOV R7, -c[11].zzzz;
-MUL R5, -c[11].zzzz, R6.xxxx;
-MUL R8, R5, c[10].y;
+MUL R5, c[12].zzzz, R6.xxxx;
+MUL R8, R5, c[11].y;
 EX2 R7.x, R8.x;
-MOV R8, c[13].xyzw;
-LRP R9.xyzw, R7.xxxx, R8, c[2].wwww;
-MOV R5, c[11].wwww;
+MOV R8, c[14].xyzw;
+LRP R9.xyzw, R7.xxxx, R8, c[4].xyzw;
+MOV R5, c[12].wwww;
 MUL R6, c[1].xyzz, R5.xxxx;
 LRP R4.xyzw, R3.xxxx, R6, R9;
 MAD R5, R2.yyyy, R0.xxxx, c[3].yyyy;
 ADD R3, R5.xxxx, -c[2].xxxx;
-RCP R6.x, c[10].w;
+RCP R6.x, c[11].w;
 MUL R5, R3.xxxx, R6;
-ADD R2, R5.xxxx, c[8].yyyy;
+ADD R2, R5.xxxx, c[9].yyyy;
 MAX R7, R2, c[2].wwww;
 MIN R7, R7, c[2].yyyy;
-MOV R5, c[15].xyzw;
-LRP R6.xyzw, R7.xxxx, R5, c[14].xyzw;
-RCP R5.x, c[10].w;
+MOV R5, c[16].xyzw;
+LRP R6.xyzw, R7.xxxx, R5, c[15].xyzw;
+RCP R5.x, c[11].w;
 MUL R3, R0.xxxx, R5;
 MIN R5, R3.xxxx, c[2].yyyy;
 MOV R0.x, R4.x;
@@ -173,7 +165,7 @@ MOV R0.y, R4.y;
 MOV R0.z, R4.z;
 MOV R0.w, c[2].y;
 LRP R2.xyzw, R5.xxxx, R6, R0;
-MUL R3, R1, c[16].xxxx;
+MUL R3, R1, c[17].xxxx;
 MOV R0.x, R3.x;
 MOV R0.y, R3.y;
 MOV R0.z, R3.z;

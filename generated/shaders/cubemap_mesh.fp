@@ -8,8 +8,10 @@
 #const c[4] = 0.78 1.0 4.0 0.000001
 #const c[5] = 0.65 0.98 0.16 0.75
 #const c[6] = 1.0 0.98 0.95 0.0
-#const c[7] = 1.15 0.45 0.0 0.0
-#const c[8] = 1.0 0.97 0.92 0.0
+#const c[7] = 1.0 1.0 1.0 0.0
+#const c[8] = 1.15 0.45 0.0 0.0
+#const c[9] = 1.0 0.97 0.92 0.0
+#const c[10] = 0.0 0.0 0.0 0.0
 MOV R0, f[TEX1];
 DP3 R2.x, f[TEX1], R0;
 MAX R2.x, R2.x, c[3].x;
@@ -36,7 +38,6 @@ MUL R6.x, R6.x, c[3].y;
 MAD R5, R1, R6.xxxx, -R0;
 TEX R2, R5, texture[0], CUBE;
 DP3 R5, R1, R0;
-MOV R6, c[3].zzzz;
 MAX R7, R5.xxxx, c[3].zzzz;
 ADD R0, c[4].yyyy, -R7.xxxx;
 MAX R8, R0, c[4].w;
@@ -51,7 +52,6 @@ MIN R8, R8, c[4].yyyy;
 DP3 R0, R1, R3;
 MAX R6, R0.xxxx, c[3].zzzz;
 DP3 R0, R1, R4;
-MOV R3, c[3].zzzz;
 MAX R5, R0.xxxx, c[3].zzzz;
 MAX R7, R5, c[4].w;
 POW R3.x, R7.x, c[2].w;
@@ -60,16 +60,16 @@ ADD R1, c[5].zzzz, R0.xxxx;
 MUL R0, c[2].xyzz, R1.xxxx;
 MUL R1, R3.xxxx, c[5].wwww;
 MAD R1, c[6].xyzw, R1.xxxx, R0;
-MOV R4, c[7].xxxx;
+MOV R4, c[8].xxxx;
 MUL R5, c[2].xyzz, R4.xxxx;
 MOV R4, c[1].wwww;
-LRP R6.xyzw, R4.xxxx, R5, c[4].yyyy;
+LRP R6.xyzw, R4.xxxx, R5, c[7].xyzw;
 MUL R0, R2.xyzz, R6;
 LRP R2.xyzw, R8.xxxx, R0, R1;
-MUL R4, R3.xxxx, c[7].yyyy;
-MAD R4, c[8].xyzw, R4.xxxx, R2;
-MAX R3, R4, c[3].zzzz;
-MIN R3, R3, c[4].yyyy;
+MUL R4, R3.xxxx, c[8].yyyy;
+MAD R4, c[9].xyzw, R4.xxxx, R2;
+MAX R3, R4, c[10].xyzw;
+MIN R3, R3, c[7].xyzw;
 MOV R0.x, R3.x;
 MOV R0.y, R3.y;
 MOV R0.z, R3.z;

@@ -326,6 +326,35 @@ static JSValue js_upload_cube_texture(JSContext *ctx, JSValueConst this_val, int
   return JS_NewBool(ctx, tgpu_rsx_upload_cube_texture(g_rsx, tid, src, (uint32_t)len));
 }
 
+/* __tgpu.createTexture3D(w, h, d, rgbaBytes, linear?, repeat?) -> number */
+static JSValue js_create_texture_3d(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 4) return JS_NewUint32(ctx, 0);
+  uint32_t w = 0, h = 0, d = 0;
+  if (JS_ToUint32(ctx, &w, argv[0]) != 0 ||
+      JS_ToUint32(ctx, &h, argv[1]) != 0 ||
+      JS_ToUint32(ctx, &d, argv[2]) != 0) {
+    return JS_NewUint32(ctx, 0);
+  }
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[3], &len, NULL);
+  bool linear = argc >= 5 ? (JS_ToBool(ctx, argv[4]) != 0) : false;
+  bool repeat = argc >= 6 ? (JS_ToBool(ctx, argv[5]) != 0) : false;
+  return JS_NewUint32(ctx, tgpu_rsx_create_texture_3d(g_rsx, w, h, d, src, (uint32_t)len, linear, repeat));
+}
+
+/* __tgpu.updateTexture3D(texId: number, rgbaBytes: Uint8Array) -> boolean */
+static JSValue js_update_texture_3d(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  (void)this_val;
+  if (!g_rsx || argc < 2) return JS_FALSE;
+  uint32_t tid = 0;
+  if (JS_ToUint32(ctx, &tid, argv[0]) != 0) return JS_FALSE;
+  size_t len = 0;
+  const uint8_t *src = get_typed_bytes(ctx, argv[1], &len, NULL);
+  if (!src || len == 0) return JS_FALSE;
+  return JS_NewBool(ctx, tgpu_rsx_upload_texture_3d(g_rsx, tid, src, (uint32_t)len));
+}
+
 /* __tgpu.createRenderTarget(w, h, withDepth?, linear?) -> { rtId, texId } | null */
 static JSValue js_create_render_target(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
   (void)this_val;
@@ -640,6 +669,8 @@ bool tgpu_js_install(JSContext *ctx, tgpu_rsx *rsx, tgpu_spu *spu) {
   JS_SetPropertyStr(ctx, mod, "uploadTexture", JS_NewCFunction(ctx, js_upload_texture, "uploadTexture", 2));
   JS_SetPropertyStr(ctx, mod, "createCubeTexture", JS_NewCFunction(ctx, js_create_cube_texture, "createCubeTexture", 3));
   JS_SetPropertyStr(ctx, mod, "uploadCubeTexture", JS_NewCFunction(ctx, js_upload_cube_texture, "uploadCubeTexture", 2));
+  JS_SetPropertyStr(ctx, mod, "createTexture3D", JS_NewCFunction(ctx, js_create_texture_3d, "createTexture3D", 6));
+  JS_SetPropertyStr(ctx, mod, "updateTexture3D", JS_NewCFunction(ctx, js_update_texture_3d, "updateTexture3D", 2));
   JS_SetPropertyStr(ctx, mod, "createRenderTarget", JS_NewCFunction(ctx, js_create_render_target, "createRenderTarget", 4));
   JS_SetPropertyStr(ctx, mod, "beginRenderTarget", JS_NewCFunction(ctx, js_begin_render_target, "beginRenderTarget", 6));
   JS_SetPropertyStr(ctx, mod, "endRenderTarget", JS_NewCFunction(ctx, js_end_render_target, "endRenderTarget", 0));

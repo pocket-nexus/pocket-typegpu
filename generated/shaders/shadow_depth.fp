@@ -8,24 +8,22 @@
 #var float4 uC5 : : c[5] : -1 : 1
 #var float4 uC6 : : c[6] : -1 : 1
 #var sampler2D uTex0 : : texunit 0 : -1 : 1
-#const c[7] = 0.0 0.99999 1.0 255.0
+#const c[7] = 0.0 0.99999 0.003921569 1.0
 #const c[8] = 1.0 255.0 65025.0 0.0
 MOV R1, f[TEX0].yyyy;
 RCP R3.x, R1.x;
-MUL R2, f[TEX0].xxxx, R3;
-MAX R4, R2, c[7].xxxx;
+MUL R0, f[TEX0].xxxx, R3;
+MAX R4, R0, c[7].xxxx;
 MIN R4, R4, c[7].yyyy;
 MUL R0, c[8].xyzw, R4.xxxx;
 FRC R1, R0;
 MOV R0.x, R1.y;
 MOV R0.y, R1.z;
 MOV R0.z, c[7].x;
-RCP R6.x, c[7].w;
-MUL R5, c[7].zzzz, R6;
-MAD R0, -R0, R5.xxxx, R1;
+MAD R0, -R0, c[7].zzzz, R1;
 MOV R1.x, R0.x;
 MOV R1.y, R0.y;
 MOV R1.z, R0.z;
-MOV R1.w, c[7].z;
+MOV R1.w, c[7].w;
 MOV o[COLR], R1;
 END

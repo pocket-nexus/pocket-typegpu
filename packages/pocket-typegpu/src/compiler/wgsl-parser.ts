@@ -305,7 +305,7 @@ class Parser {
       this.expect('>');
       return { kind: 'array', elem, length };
     }
-    if (name === 'texture_2d' || name === 'texture_cube') {
+    if (name === 'texture_2d' || name === 'texture_3d' || name === 'texture_cube') {
       this.expect('<');
       const inner = this.expectIdent();
       this.expect('>');
