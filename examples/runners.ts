@@ -208,7 +208,7 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     title: 'SDF Ray Marching (rendering/ray-marching)',
     officialPath: 'rendering/ray-marching',
     pipelineBadge: 'RSX NV40 SDF+SHADOW',
-    description: 'sdBoxFrame3d + smoothShapeUnion orbiting spheres, checker floor & soft shadows',
+    description: 'sdBoxFrame3d + smoothUnion spheres, checker floor & soft shadows',
     defaultScale: '360p',
     usesSpu: false,
     getPipelineInfo: () => rmPipe.info,
@@ -873,6 +873,240 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     },
   };
 
+  // -------------------------------------------------------------------------
+  // 12. rendering/perlin-noise — Animated Multi-Octave Perlin Noise Field
+  // -------------------------------------------------------------------------
+  const perlinPipe = root.createRenderPipeline('perlin');
+  const perlinPalNames = ['NEON ROSE', 'BIOLUM', 'SOLAR'];
+  let perlinTime = 0;
+  let perlinGrid = 5.0;
+  let perlinSharp = 0.45;
+  let perlinSpeed = 1.0;
+  let perlinMode = 0; // 0 = exponential, 1 = tanh
+  let perlinPal = 0;
+  const perlinFp = root.createUniform({
+    time: 0,
+    aspect: ASPECT,
+    gridSize: perlinGrid,
+    sharpness: perlinSharp,
+    sharpenMode: 0,
+    paletteMode: 0,
+    pad0: 0,
+    pad1: 0,
+  });
+
+  const perlinExample: RunningExample = {
+    id: 'perlin',
+    shortName: '12 Perlin',
+    title: 'Perlin Noise (rendering/perlin-noise)',
+    officialPath: 'rendering/perlin-noise',
+    pipelineBadge: 'RSX NV40 UNROLL FBM',
+    description: 'tgpu.unroll 3-octave Perlin FBM + exp/tanh sharpen & fwidth contours',
+    defaultScale: '720p',
+    usesSpu: false,
+    getPipelineInfo: () => perlinPipe.info,
+    getStatusLine: () =>
+      `GRID ${perlinGrid.toFixed(0)}x | ${perlinMode === 0 ? 'EXP' : 'TANH'} ${(perlinSharp * 100).toFixed(0)}% | ${perlinPalNames[perlinPal]!}`,
+    getControlsHint: '[D-Pad L/R] Grid  [U/D] Sharp  [X] Exp/Tanh  [SQR] Palette',
+    stepAndRender(inp) {
+      if (inp.pressed.right) perlinGrid = Math.min(20, perlinGrid + 1);
+      if (inp.pressed.left) perlinGrid = Math.max(2, perlinGrid - 1);
+      if (inp.pressed.up) perlinSharp = Math.min(0.95, perlinSharp + 0.08);
+      if (inp.pressed.down) perlinSharp = Math.max(0.0, perlinSharp - 0.08);
+      if (inp.pressed.cross) perlinMode = 1 - perlinMode;
+      if (inp.pressed.square) perlinPal = (perlinPal + 1) % perlinPalNames.length;
+      perlinSpeed = Math.max(0.2, Math.min(3.0, perlinSpeed + inp.lx * inp.dt * 1.4));
+      perlinTime = (perlinTime + inp.dt * perlinSpeed) % 1000;
+
+      perlinFp.patch({
+        time: perlinTime,
+        aspect: ASPECT,
+        gridSize: perlinGrid,
+        sharpness: perlinSharp,
+        sharpenMode: perlinMode,
+        paletteMode: perlinPal,
+      });
+
+      root.beginFrame([0.02, 0.04, 0.12, 1.0]);
+      perlinPipe.withUniforms({ fp: perlinFp }).draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 13. simple/gradient-tiles — Interactive Quantized Procedural Gradient Tiles
+  // -------------------------------------------------------------------------
+  const gradTilesPipe = root.createRenderPipeline('gradient_tiles');
+  const gradPalNames = ['CLASSIC RGB', 'SUNSET', 'CYBER'];
+  let gtSpanX = 12;
+  let gtSpanY = 8;
+  let gtPal = 0;
+  let gtGrout = 1;
+  let gtTime = 0;
+  const gtFp = root.createUniform({
+    span: d.vec2f(gtSpanX, gtSpanY),
+    aspect: ASPECT,
+    time: 0,
+    paletteMode: gtPal,
+    showGrout: gtGrout,
+    pad0: 0,
+    pad1: 0,
+  });
+
+  const gradientTilesExample: RunningExample = {
+    id: 'gradient-tiles',
+    shortName: '13 Tiles',
+    title: 'Gradient Tiles (simple/gradient-tiles)',
+    officialPath: 'simple/gradient-tiles',
+    pipelineBadge: 'RSX NV40 SWITCH+AA',
+    description: 'Quantized std.floor(uv * span) / span + switch palettes & fwidth tile borders',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => gradTilesPipe.info,
+    getStatusLine: () =>
+      `SPAN ${gtSpanX}x${gtSpanY} | ${gradPalNames[gtPal]!} | GROUT ${gtGrout ? 'ON' : 'OFF'}`,
+    getControlsHint: '[D-Pad] X/Y Span  [X] Palette  [SQR] Grout AA',
+    stepAndRender(inp) {
+      gtTime = (gtTime + inp.dt) % 1000;
+      if (inp.pressed.right) gtSpanX = Math.min(32, gtSpanX + 2);
+      if (inp.pressed.left) gtSpanX = Math.max(2, gtSpanX - 2);
+      if (inp.pressed.up) gtSpanY = Math.min(24, gtSpanY + 2);
+      if (inp.pressed.down) gtSpanY = Math.max(2, gtSpanY - 2);
+      if (inp.pressed.cross) gtPal = (gtPal + 1) % gradPalNames.length;
+      if (inp.pressed.square) gtGrout = 1 - gtGrout;
+
+      gtFp.patch({
+        span: d.vec2f(gtSpanX, gtSpanY),
+        aspect: ASPECT,
+        time: gtTime,
+        paletteMode: gtPal,
+        showGrout: gtGrout,
+      });
+
+      root.beginFrame([0.04, 0.04, 0.08, 1.0]);
+      gradTilesPipe.withUniforms({ fp: gtFp }).draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 14. simple/oklab — Perceptually Uniform Oklab vs sRGB Gradient + Hue Slice
+  // -------------------------------------------------------------------------
+  const oklabPipe = root.createRenderPipeline('oklab');
+  const oklabPairs = [
+    { name: 'BLU-YEL', a: d.vec4f(0.06, 0.22, 0.98, 1.0), b: d.vec4f(1.0, 0.92, 0.08, 1.0) },
+    { name: 'CYN-MAG', a: d.vec4f(0.02, 0.92, 0.96, 1.0), b: d.vec4f(0.98, 0.08, 0.62, 1.0) },
+    { name: 'GRN-RED', a: d.vec4f(0.05, 0.88, 0.42, 1.0), b: d.vec4f(0.96, 0.12, 0.22, 1.0) },
+    { name: 'IND-GLD', a: d.vec4f(0.24, 0.08, 0.92, 1.0), b: d.vec4f(1.0, 0.72, 0.05, 1.0) },
+  ];
+  const oklabPatNames = ['CHECKER', 'HATCH AA', 'SOLID'];
+  let oklabPairIdx = 0;
+  let oklabPatIdx = 0;
+  let oklabHue = 0.7;
+  let oklabTime = 0;
+  let oklabAutoHue = true;
+  const oklabFp = root.createUniform({
+    hue: oklabHue,
+    aspect: ASPECT,
+    patternMode: oklabPatIdx,
+    time: 0,
+    colA: oklabPairs[0]!.a,
+    colB: oklabPairs[0]!.b,
+  });
+
+  const oklabExample: RunningExample = {
+    id: 'oklab',
+    shortName: '14 Oklab',
+    title: 'Oklab vs sRGB (simple/oklab)',
+    officialPath: 'simple/oklab',
+    pipelineBadge: 'RSX NV40 @TYPEGPU/COLOR',
+    description: 'Top: Oklab perceptual mix | Bottom: sRGB mix | Right: Oklab (L,C) Hue Slice',
+    defaultScale: '1080p',
+    usesSpu: false,
+    getPipelineInfo: () => oklabPipe.info,
+    getStatusLine: () =>
+      `${oklabPairs[oklabPairIdx]!.name} | HUE ${(oklabHue * 57.3).toFixed(0)}deg | ${oklabPatNames[oklabPatIdx]!}`,
+    getControlsHint: '[X] Color Pair  [SQR] Gamut Pattern  [Stick] Hue',
+    stepAndRender(inp) {
+      oklabTime = (oklabTime + inp.dt) % 1000;
+      if (inp.pressed.cross) oklabPairIdx = (oklabPairIdx + 1) % oklabPairs.length;
+      if (inp.pressed.square) oklabPatIdx = (oklabPatIdx + 1) % oklabPatNames.length;
+      if (Math.abs(inp.lx) > 0.16) {
+        oklabAutoHue = false;
+        oklabHue = (oklabHue + inp.lx * inp.dt * 2.2 + Math.PI * 2) % (Math.PI * 2);
+      } else if (oklabAutoHue) {
+        oklabHue = (oklabHue + inp.dt * 0.35) % (Math.PI * 2);
+      }
+      const pair = oklabPairs[oklabPairIdx]!;
+      oklabFp.patch({
+        hue: oklabHue,
+        aspect: ASPECT,
+        patternMode: oklabPatIdx,
+        time: oklabTime,
+        colA: pair.a,
+        colB: pair.b,
+      });
+
+      root.beginFrame([0.04, 0.04, 0.06, 1.0]);
+      oklabPipe.withUniforms({ fp: oklabFp }).draw(3);
+      root.endFrame();
+    },
+  };
+
+  // -------------------------------------------------------------------------
+  // 15. rendering/disco — Neon Kaleidoscope Blooms + fwidth Anti-Aliased Tiles
+  // -------------------------------------------------------------------------
+  const discoPipe = root.createRenderPipeline('disco');
+  const discoPatNames = ['NEON BLOOMS', 'MIRROR KALEIDO', 'VORTEX SWIRL'];
+  let discoTime = 0;
+  let discoPat = 0;
+  let discoTiles = 1;
+  let discoScale = 5.0;
+  const discoFp = root.createUniform({
+    time: 0,
+    aspect: ASPECT,
+    pattern: discoPat,
+    tileOverlay: discoTiles,
+    tileScale: discoScale,
+    pad0: 0,
+    pad1: 0,
+    pad2: 0,
+  });
+
+  const discoExample: RunningExample = {
+    id: 'disco',
+    shortName: '15 Disco',
+    title: 'Disco Kaleidoscope (rendering/disco)',
+    officialPath: 'rendering/disco',
+    pipelineBadge: 'RSX NV40 DDX/DDY AA',
+    description: 'Unrolled neon fractal blooms + switch patterns & hardware fwidth disco floor',
+    defaultScale: '720p',
+    usesSpu: false,
+    getPipelineInfo: () => discoPipe.info,
+    getStatusLine: () =>
+      `${discoPatNames[discoPat]!} | TILES ${discoTiles ? `${discoScale.toFixed(0)}x AA` : 'OFF'}`,
+    getControlsHint: '[X] Pattern  [SQR] Tile Grid  [D-Pad U/D] Tile Scale',
+    stepAndRender(inp) {
+      discoTime = (discoTime + inp.dt) % 1000;
+      if (inp.pressed.cross) discoPat = (discoPat + 1) % discoPatNames.length;
+      if (inp.pressed.square) discoTiles = 1 - discoTiles;
+      if (inp.pressed.up) discoScale = Math.min(12, discoScale + 1);
+      if (inp.pressed.down) discoScale = Math.max(2, discoScale - 1);
+
+      discoFp.patch({
+        time: discoTime,
+        aspect: ASPECT,
+        pattern: discoPat,
+        tileOverlay: discoTiles,
+        tileScale: discoScale,
+      });
+
+      root.beginFrame([0.02, 0.01, 0.05, 1.0]);
+      discoPipe.withUniforms({ fp: discoFp }).draw(3);
+      root.endFrame();
+    },
+  };
+
   return [
     triangleExample,
     causticsExample,
@@ -885,5 +1119,9 @@ export function createPortedExamples(root: PocketTgpuRoot): RunningExample[] {
     cloudsExample,
     slimeExample,
     phongExample,
+    perlinExample,
+    gradientTilesExample,
+    oklabExample,
+    discoExample,
   ];
 }

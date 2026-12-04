@@ -333,6 +333,29 @@ class SpuEmitter {
         out += `\n${indent}}`;
         return out;
       }
+      case 'while': {
+        let out = `${indent}while (${this.emitExpr(s.cond)}) {\n`;
+        out += s.body.map((x) => this.emitStmt(x, indent + '  ')).join('\n');
+        out += `\n${indent}}`;
+        return out;
+      }
+      case 'switch': {
+        let out = `${indent}switch ((int)(${this.emitExpr(s.expr)})) {\n`;
+        for (const c of s.cases) {
+          if (c.selectors === null) {
+            out += `${indent}  default: {\n`;
+          } else {
+            for (const sel of c.selectors) {
+              out += `${indent}  case (int)(${this.emitExpr(sel)}):\n`;
+            }
+            out += `${indent}  {\n`;
+          }
+          out += c.body.map((x) => this.emitStmt(x, indent + '    ')).join('\n');
+          out += `\n${indent}    break;\n${indent}  }\n`;
+        }
+        out += `${indent}}`;
+        return out;
+      }
       case 'break': return `${indent}break;`;
       case 'continue': return `${indent}continue;`;
       case 'return':

@@ -6,7 +6,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   auditShaderForTarget,
   compileWgslToNv40,
@@ -73,8 +73,12 @@ async function runCompile() {
 
   for (const ex of EXAMPLE_CATALOG) {
     for (const rp of ex.renderPipelines) {
-      const tsSrc = readFileSync(join(ROOT, rp.shaderFile), 'utf8');
-      const stages = transpileTgslToWgsl(tsSrc, { slots: rp.slots });
+      const absShader = join(ROOT, rp.shaderFile);
+      const tsSrc = readFileSync(absShader, 'utf8');
+      const stages = transpileTgslToWgsl(tsSrc, {
+        slots: rp.slots,
+        baseDir: dirname(absShader),
+      });
       if (!stages.vertexWgsl || !stages.fragmentWgsl) {
         throw new Error(`Shader ${rp.shaderFile} (${rp.id}) missing @vertex or @fragment stage`);
       }
@@ -127,8 +131,9 @@ async function runCompile() {
     }
 
     for (const ck of ex.computeKernels) {
-      const tsSrc = readFileSync(join(ROOT, ck.shaderFile), 'utf8');
-      const stages = transpileTgslToWgsl(tsSrc);
+      const absShader = join(ROOT, ck.shaderFile);
+      const tsSrc = readFileSync(absShader, 'utf8');
+      const stages = transpileTgslToWgsl(tsSrc, { baseDir: dirname(absShader) });
       if (!stages.computeWgsl) {
         throw new Error(`Compute shader ${ck.shaderFile} (${ck.id}) missing @compute stage`);
       }

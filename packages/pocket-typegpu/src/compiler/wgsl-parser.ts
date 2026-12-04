@@ -213,15 +213,29 @@ class Parser {
     return t.text;
   }
 
+  private readonly typeAliases = new Map<string, WgslType>();
+
   parseModule(): WgslModule {
     const decls: TopLevelDecl[] = [];
     while (this.peek().kind !== 'eof') {
       if (this.match(';')) continue;
+      if (this.peek().text === 'diagnostic' || this.peek().text === 'enable') {
+        while (this.peek().kind !== 'eof' && this.peek().text !== ';') this.next();
+        this.match(';');
+        continue;
+      }
       const attrs = this.parseAttributes();
       const kw = this.peek().text;
-      if (kw === 'struct') {
+      if (kw === 'alias') {
+        this.next();
+        const aliasName = this.expectIdent();
+        this.expect('=');
+        const aliasedType = this.parseType();
+        this.match(';');
+        this.typeAliases.set(aliasName, aliasedType);
+      } else if (kw === 'struct') {
         decls.push(this.parseStruct());
-      } else if (kw === 'const') {
+      } else if (kw === 'const' || kw === 'override') {
         decls.push(this.parseConst());
       } else if (kw === 'var') {
         decls.push(this.parseGlobalVar(attrs));
@@ -301,6 +315,8 @@ class Parser {
     if (name === 'sampler') {
       return { kind: 'sampler' };
     }
+    const aliased = this.typeAliases.get(name);
+    if (aliased) return aliased;
     return { kind: 'struct', name };
   }
 
@@ -322,7 +338,7 @@ class Parser {
   }
 
   private parseConst(): ConstDecl {
-    this.expect('const');
+    if (!this.match('const')) this.expect('override');
     const name = this.expectIdent();
     let type: WgslType | null = null;
     if (this.match(':')) {
@@ -416,6 +432,12 @@ class Parser {
     }
     if (kw === 'for') {
       return this.parseForStmt();
+    }
+    if (kw === 'while') {
+      return this.parseWhileStmt();
+    }
+    if (kw === 'switch') {
+      return this.parseSwitchStmt();
     }
     if (kw === 'break') {
       this.next();
@@ -517,6 +539,65 @@ class Parser {
     this.expect(')');
     const body = this.parseBlock();
     return { kind: 'for', init, cond, step, body };
+  }
+
+  private parseWhileStmt(): Stmt {
+    this.expect('while');
+    const hasParen = this.match('(');
+    const cond = this.parseExpr();
+    if (hasParen) this.expect(')');
+    const body = this.parseBlock();
+    return { kind: 'while', cond, body };
+  }
+
+  private parseSwitchStmt(): Stmt {
+    this.expect('switch');
+    const hasParen = this.match('(');
+    const expr = this.parseExpr();
+    if (hasParen) this.expect(')');
+    this.expect('{');
+    const cases: { selectors: Expr[] | null; body: Stmt[] }[] = [];
+    while (!this.match('}')) {
+      if (this.match(';')) continue;
+      let selectors: Expr[] | null = null;
+      if (this.match('case')) {
+        selectors = [];
+        let hasDefault = false;
+        do {
+          if (this.match('default')) {
+            hasDefault = true;
+          } else {
+            selectors.push(this.parseExpr());
+          }
+        } while (this.match(','));
+        if (hasDefault && selectors.length === 0) selectors = null;
+        this.match(':');
+      } else if (this.match('default')) {
+        this.match(':');
+        selectors = null;
+      } else {
+        const t = this.peek();
+        throw new Error(`WGSL parse error at ${t.line}:${t.col}: expected 'case' or 'default' in switch, got '${t.text}'`);
+      }
+
+      let body: Stmt[];
+      if (this.peek().text === '{') {
+        body = this.parseBlock();
+      } else {
+        body = [];
+        while (
+          this.peek().kind !== 'eof' &&
+          this.peek().text !== '}' &&
+          this.peek().text !== 'case' &&
+          this.peek().text !== 'default'
+        ) {
+          if (this.match(';')) continue;
+          body.push(this.parseStmt());
+        }
+      }
+      cases.push({ selectors, body });
+    }
+    return { kind: 'switch', expr, cases };
   }
 
   private parseExpr(): Expr {

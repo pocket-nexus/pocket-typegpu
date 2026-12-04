@@ -1,5 +1,5 @@
 // PlayStation 3 Standalone Homebrew: Pocket TypeGPU (TGPU00001)
-// 7 Official TypeGPU Examples compiled to RSX NV40 (.vpo/.fpo) + Cell 6xSPU ELF + 3x Retina HUD.
+// 15 Official TypeGPU Examples compiled to RSX NV40 (.vpo/.fpo) + Cell 6xSPU ELF + 3x Retina HUD.
 import "./dist/pocket-typegpu.styles.ts";
 import { createSignal, For, Show } from "solid-js";
 import { mount } from "@pocketjs/framework";
@@ -132,6 +132,21 @@ function App() {
 
   const activeEx = () => examples[exIndex()]!;
 
+  // Compact sliding 6-tab window around the active example so 15+ examples never overflow the HUD
+  const visibleTabs = () => {
+    const total = examples.length;
+    const cur = exIndex();
+    const winSize = 6;
+    let start = Math.max(0, cur - 2);
+    if (start + winSize > total) start = Math.max(0, total - winSize);
+    const end = Math.min(total, start + winSize);
+    const items: { idx: number; label: string }[] = [];
+    for (let i = start; i < end; i++) {
+      items.push({ idx: i, label: examples[i]!.shortName });
+    }
+    return { items, hasPrev: start > 0, hasNext: end < total };
+  };
+
   return (
     <View class="w-[640px] h-[360px] flex flex-col justify-between p-[10px]">
       <Show when={hudVisible()}>
@@ -152,35 +167,50 @@ function App() {
               </Text>
             </View>
 
-            <Text class="text-[14px] font-bold text-[#F8FAFC]">
-              {activeEx().title}
-            </Text>
+            <View class="flex flex-row justify-between items-center">
+              <Text class="text-[14px] font-bold text-[#F8FAFC]">
+                {activeEx().title}
+              </Text>
+              <Text class="text-[10px] font-bold text-[#38BDF8]">
+                {exIndex() + 1}/{examples.length}
+              </Text>
+            </View>
             <Text class="text-[10px] text-[#94A3B8]">
               {activeEx().description}
             </Text>
 
-            <View class="flex flex-row flex-wrap gap-[2px] mt-[2px]">
-              <For each={examples}>
-                {(ex, idx) => (
+            <View class="flex flex-row items-center gap-[2px] mt-[2px]">
+              <Show when={visibleTabs().hasPrev}>
+                <View class="px-[3px] py-[1px] rounded-[3px] bg-[#0F172A]">
+                  <Text class="text-[10px] font-bold text-[#38BDF8]">{"<"}</Text>
+                </View>
+              </Show>
+              <For each={visibleTabs().items}>
+                {(tab) => (
                   <View
                     class={
-                      idx() === exIndex()
+                      tab.idx === exIndex()
                         ? "px-[4px] py-[1px] rounded-[3px] bg-[#38BDF8]"
                         : "px-[4px] py-[1px] rounded-[3px] bg-[#1E293B]"
                     }
                   >
                     <Text
                       class={
-                        idx() === exIndex()
+                        tab.idx === exIndex()
                           ? "text-[10px] font-bold text-[#0F172A]"
                           : "text-[10px] text-[#94A3B8]"
                       }
                     >
-                      {ex.shortName}
+                      {tab.label}
                     </Text>
                   </View>
                 )}
               </For>
+              <Show when={visibleTabs().hasNext}>
+                <View class="px-[3px] py-[1px] rounded-[3px] bg-[#0F172A]">
+                  <Text class="text-[10px] font-bold text-[#38BDF8]">{">"}</Text>
+                </View>
+              </Show>
             </View>
           </View>
 

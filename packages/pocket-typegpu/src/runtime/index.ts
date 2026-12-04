@@ -109,14 +109,37 @@ export interface CompiledPipelineInfo {
   readonly fpHasLoops: boolean;
 }
 
-type UniformFieldMeta = {
+export type UniformFieldMeta = {
   readonly field: string;
+  readonly type?: string;
   readonly slot: number;
   readonly comp: number;
   readonly floats: number;
 };
 
-function packUniforms(
+function packMatrixColumns(
+  out: Float32Array,
+  startSlot: number,
+  cols: number,
+  rows: number,
+  arr: Float32Array | readonly number[],
+) {
+  // Support both tightly packed column-major (e.g. 9 floats for mat3x3f, 16 for mat4x4f)
+  // and std140 padded column-major (12 floats for mat3x3f).
+  const stride = arr.length >= cols * 4 ? 4 : rows;
+  for (let c = 0; c < cols; c++) {
+    const dstBase = (startSlot + c) * 4;
+    const srcBase = c * stride;
+    for (let r = 0; r < rows; r++) {
+      out[dstBase + r] = arr[srcBase + r] ?? 0;
+    }
+    for (let r = rows; r < 4; r++) {
+      out[dstBase + r] = 0;
+    }
+  }
+}
+
+export function packUniforms(
   out: Float32Array,
   fields: readonly UniformFieldMeta[],
   src: Record<string, unknown> | undefined,
@@ -127,8 +150,41 @@ function packUniforms(
     const raw = f.field ? src[f.field] : src.value;
     if (raw === undefined) continue;
     const base = f.slot * 4 + f.comp;
+
+    // Matrix uniform packing (mat2x2f -> 2 float4 slots, mat3x3f -> 3 float4 slots, mat4x4f -> 4 float4 slots)
+    const matMatch = f.type ? /^mat([234])x([234])f?$/.exec(f.type) : null;
+    const matCols = matMatch
+      ? Number(matMatch[1])
+      : f.floats === 16
+        ? 4
+        : f.floats === 9
+          ? 3
+          : 0;
+    const matRows = matMatch
+      ? Number(matMatch[2])
+      : f.floats === 16
+        ? 4
+        : f.floats === 9
+          ? 3
+          : 0;
+
+    if (matCols > 0) {
+      if (raw instanceof Float32Array || Array.isArray(raw)) {
+        packMatrixColumns(out, f.slot, matCols, matRows, raw);
+        continue;
+      }
+      if (raw && typeof raw === 'object' && 'values' in raw) {
+        const vals = (raw as { values: Float32Array | readonly number[] }).values;
+        packMatrixColumns(out, f.slot, matCols, matRows, vals);
+        continue;
+      }
+    }
+
     if (typeof raw === 'number') {
       out[base] = raw;
+    } else if (raw instanceof Float32Array || Array.isArray(raw)) {
+      const n = Math.min(f.floats, raw.length);
+      for (let k = 0; k < n; k++) out[base + k] = raw[k]!;
     } else if (raw && typeof raw === 'object') {
       const v = raw as { x?: number; y?: number; z?: number; w?: number };
       if (v.x !== undefined) out[base] = v.x;

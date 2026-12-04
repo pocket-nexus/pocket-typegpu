@@ -17,6 +17,7 @@ import type {
   WgslType,
 } from './wgsl-ast.ts';
 import { isMat, isScalar, isVec } from './wgsl-ast.ts';
+import { optimizeNv40Instructions } from './nv40-peephole.ts';
 
 export interface UniformFieldBinding {
   /** Uniform global name (e.g. "params" or "time") */
@@ -73,6 +74,8 @@ export interface Nv40CompileOptions {
   maxLoopSteps?: number;
   /** Entry point function name (defaults to first @vertex or @fragment). */
   entryPoint?: string;
+  /** Run peephole optimizer (MOV copy propagation, MAD fusion, DSE). Default true. */
+  peephole?: boolean;
 }
 
 /** A compiled value: either a single register (scalar/vec), matrix columns, or flattened struct fields. */
@@ -145,13 +148,23 @@ class Nv40Emitter {
 
   // Scoped variables
   private scopes: Map<string, RegVal>[] = [new Map()];
-  // Inside inlined function call: return target & active flag
-  private returnTarget: { val: RegVal | null; hasReturn: boolean } | null = null;
+  // Inside function body / inlined call: return target & structured early-return flag
+  private returnTarget: {
+    val: RegVal | null;
+    hasReturn: boolean;
+    flagReg?: number;
+    structured?: boolean;
+  } | null = null;
+  // Active loop nesting depth & continue-flag register stack (null if current loop has no continue)
+  private loopDepth = 0;
+  private continueStack: (number | null)[] = [];
+  private switchCounter = 0;
 
   constructor(
     private readonly mod: WgslModule,
     private readonly stage: 'vertex' | 'fragment',
     private readonly maxLoopSteps: number,
+    private readonly enablePeephole: boolean,
   ) {
     this.maxRegs = 32;
     this.regPinned = new Array(this.maxRegs).fill(0);
@@ -1044,6 +1057,17 @@ class Nv40Emitter {
         if (s.step) this.collectUsedIdentsStmt(s.step, out);
         for (const x of s.body) this.collectUsedIdentsStmt(x, out);
         return;
+      case 'while':
+        this.collectUsedIdentsExpr(s.cond, out);
+        for (const x of s.body) this.collectUsedIdentsStmt(x, out);
+        return;
+      case 'switch':
+        this.collectUsedIdentsExpr(s.expr, out);
+        for (const c of s.cases) {
+          if (c.selectors) for (const sel of c.selectors) this.collectUsedIdentsExpr(sel, out);
+          for (const x of c.body) this.collectUsedIdentsStmt(x, out);
+        }
+        return;
       case 'return': if (s.value) this.collectUsedIdentsExpr(s.value, out); return;
       case 'expr': this.collectUsedIdentsExpr(s.expr, out); return;
       case 'block': for (const x of s.stmts) this.collectUsedIdentsStmt(x, out); return;
@@ -1051,31 +1075,119 @@ class Nv40Emitter {
     }
   }
 
-  /** Compile a statement sequence with per-statement liveness-based dead register reclamation. */
-  private compileStmtList(stmts: Stmt[], allowReclaim: boolean) {
-    if (!allowReclaim) {
-      for (const s of stmts) {
-        this.compileStmt(s);
-        if (this.returnTarget?.hasReturn) break;
-      }
-      return;
+  /** Returns true if stmt contains any `return` statement anywhere inside it. */
+  private stmtContainsReturn(s: Stmt): boolean {
+    switch (s.kind) {
+      case 'return': return true;
+      case 'block': return s.stmts.some((x) => this.stmtContainsReturn(x));
+      case 'if':
+        return (
+          s.thenBody.some((x) => this.stmtContainsReturn(x)) ||
+          (s.elseBody ? s.elseBody.some((x) => this.stmtContainsReturn(x)) : false)
+        );
+      case 'for':
+      case 'while':
+        return s.body.some((x) => this.stmtContainsReturn(x));
+      case 'switch':
+        return s.cases.some((c) => c.body.some((x) => this.stmtContainsReturn(x)));
+      default:
+        return false;
     }
-    const lastUse = new Map<string, number>();
+  }
+
+  /** Returns true if a function body has any conditional or non-trailing return. */
+  private bodyHasEarlyReturn(stmts: Stmt[]): boolean {
     for (let i = 0; i < stmts.length; i++) {
-      const used = new Set<string>();
-      this.collectUsedIdentsStmt(stmts[i]!, used);
-      for (const name of used) lastUse.set(name, i);
+      const s = stmts[i]!;
+      if (s.kind === 'return') {
+        if (i < stmts.length - 1) return true;
+      } else if (this.stmtContainsReturn(s)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns true if stmt contains a `continue` targeting the CURRENT loop (does not descend into nested loops). */
+  private stmtContainsContinue(s: Stmt): boolean {
+    switch (s.kind) {
+      case 'continue': return true;
+      case 'block': return s.stmts.some((x) => this.stmtContainsContinue(x));
+      case 'if':
+        return (
+          s.thenBody.some((x) => this.stmtContainsContinue(x)) ||
+          (s.elseBody ? s.elseBody.some((x) => this.stmtContainsContinue(x)) : false)
+        );
+      case 'switch':
+        return s.cases.some((c) => c.body.some((x) => this.stmtContainsContinue(x)));
+      default:
+        return false;
+    }
+  }
+
+  /** Compile a statement sequence with per-statement liveness-based dead register reclamation
+   *  and structured guards for early-return and loop-continue. */
+  private compileStmtList(stmts: Stmt[], allowReclaim: boolean) {
+    const lastUse = new Map<string, number>();
+    if (allowReclaim) {
+      for (let i = 0; i < stmts.length; i++) {
+        const used = new Set<string>();
+        this.collectUsedIdentsStmt(stmts[i]!, used);
+        for (const name of used) lastUse.set(name, i);
+      }
     }
     const topScope = this.scopes[this.scopes.length - 1]!;
+    const curContFlag = this.continueStack.length > 0 ? this.continueStack[this.continueStack.length - 1]! : null;
+
     for (let i = 0; i < stmts.length; i++) {
-      this.compileStmt(stmts[i]!);
-      if (this.returnTarget?.hasReturn) break;
-      // Reclaim any variable declared in THIS scope whose last use was <= i
-      for (const [name, val] of [...topScope.entries()]) {
-        const lu = lastUse.get(name) ?? -1;
-        if (lu <= i) {
-          this.releaseVal(val);
-          topScope.delete(name);
+      const s = stmts[i]!;
+      this.compileStmt(s);
+
+      // Direct unconditional return or continue makes remaining statements in THIS list unreachable
+      if (s.kind === 'return' || s.kind === 'continue') {
+        break;
+      }
+      // Fast-path non-structured inline function return
+      if (this.returnTarget && !this.returnTarget.structured && this.returnTarget.hasReturn) {
+        break;
+      }
+
+      if (allowReclaim) {
+        for (const [name, val] of [...topScope.entries()]) {
+          const lu = lastUse.get(name) ?? -1;
+          if (lu <= i) {
+            this.releaseVal(val);
+            topScope.delete(name);
+          }
+        }
+      }
+
+      // If this compound statement may have executed an early return or loop continue,
+      // guard all remaining statements in this block so they are skipped when flag >= 0.5!
+      const hasRemaining = i + 1 < stmts.length;
+      if (hasRemaining) {
+        const retFlag =
+          this.returnTarget?.structured && this.returnTarget.flagReg !== undefined && this.stmtContainsReturn(s)
+            ? this.returnTarget.flagReg
+            : null;
+        const contFlag = curContFlag !== null && this.stmtContainsContinue(s) ? curContFlag : null;
+
+        if (retFlag !== null || contFlag !== null) {
+          if (retFlag !== null && contFlag !== null) {
+            const skip = this.allocReg();
+            this.emit(`MAX R${skip}.x, R${retFlag}.x, R${contFlag}.x;`);
+            this.emitOp2('ADDC', 'RC.x', `R${skip}.x`, `-${this.scalarConstSrc(0.5)}`);
+            this.releaseReg(skip);
+          } else {
+            const flag = retFlag !== null ? retFlag : contFlag!;
+            this.emitOp2('ADDC', 'RC.x', `R${flag}.x`, `-${this.scalarConstSrc(0.5)}`);
+          }
+          this.emit('IF LT.x;');
+          this.pushScope();
+          this.compileStmtList(stmts.slice(i + 1), false);
+          this.popScope();
+          this.emit('ENDIF;');
+          break;
         }
       }
     }
@@ -1096,12 +1208,32 @@ class Nv40Emitter {
     }
 
     const prevReturn = this.returnTarget;
-    this.returnTarget = { val: null, hasReturn: false };
+    const prevLoopDepth = this.loopDepth;
+    const prevContStack = this.continueStack;
+    this.loopDepth = 0;
+    this.continueStack = [];
+
+    const useStructured = this.stage === 'fragment' && this.bodyHasEarlyReturn(fn.body);
+    let retFlagReg: number | undefined;
+    let preAllocRet: RegVal | null = null;
+    if (useStructured) {
+      retFlagReg = this.allocReg();
+      this.emit(`MOV R${retFlagReg}, ${this.scalarConstSrc(0.0)};`);
+      if (fn.returnType.kind !== 'void') {
+        preAllocRet = this.zeroVal(fn.returnType);
+      }
+      this.returnTarget = { val: preAllocRet, hasReturn: false, flagReg: retFlagReg, structured: true };
+    } else {
+      this.returnTarget = { val: null, hasReturn: false };
+    }
 
     this.compileStmtList(fn.body, true);
 
     const retVal = this.returnTarget.val;
+    if (retFlagReg !== undefined) this.releaseReg(retFlagReg);
     this.returnTarget = prevReturn;
+    this.loopDepth = prevLoopDepth;
+    this.continueStack = prevContStack;
     this.popScope();
 
     if (!retVal) {
@@ -1121,6 +1253,30 @@ class Nv40Emitter {
       const uvm = this.materializeToReg(uvRes.val);
       const dst = this.allocReg();
       this.emit(`TEX R${dst}, R${uvm.reg}, texture[${tb.unit}], 2D;`);
+      if (uvm.owned) this.releaseReg(uvm.reg);
+      if (uvRes.temp) this.releaseVal(uvRes.val);
+      return { val: { kind: 'reg', reg: dst, type: { kind: 'vec', size: 4, scalar: 'f32' } }, temp: true };
+    }
+
+    // textureSampleLevel(tex, samp, uv, lod) -> NV40 FP2.0 TXL (coord.xy = uv, coord.z = 0, coord.w = lod)
+    if (name === 'textureSampleLevel') {
+      if (argExprs[0]?.kind !== 'ident') throw new Error('textureSampleLevel arg 0 must be texture ident');
+      const texName = argExprs[0].name;
+      const tb = this.textures.find((t) => t.name === texName);
+      if (!tb) throw new Error(`Unknown texture '${texName}'`);
+      const uvRes = this.compileExpr(argExprs[2]!);
+      const uvm = this.materializeToReg(uvRes.val);
+      const lodRes = this.compileExpr(argExprs[3]!);
+      const lodm = this.materializeToReg(lodRes.val);
+      const coord = this.allocReg();
+      const dst = this.allocReg();
+      this.emit(`MOV R${coord}.xy, R${uvm.reg};`);
+      this.emit(`MOV R${coord}.z, ${this.scalarConstSrc(0.0)};`);
+      this.emit(`MOV R${coord}.w, R${lodm.reg}.x;`);
+      this.emit(`TXL R${dst}, R${coord}, texture[${tb.unit}], 2D;`);
+      this.releaseReg(coord);
+      if (lodm.owned) this.releaseReg(lodm.reg);
+      if (lodRes.temp) this.releaseVal(lodRes.val);
       if (uvm.owned) this.releaseReg(uvm.reg);
       if (uvRes.temp) this.releaseVal(uvRes.val);
       return { val: { kind: 'reg', reg: dst, type: { kind: 'vec', size: 4, scalar: 'f32' } }, temp: true };
@@ -1151,10 +1307,81 @@ class Nv40Emitter {
         this.emit(`FLR R${dst}, R${a.reg};`);
         cleanup();
         return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      case 'ceil': {
+        const tmp = this.allocReg();
+        this.emit(`MOV R${tmp}, -R${a.reg};`);
+        this.emit(`FLR R${tmp}, R${tmp};`);
+        this.emit(`MOV R${dst}, -R${tmp};`);
+        this.releaseReg(tmp);
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      }
+      case 'round': {
+        const tmp = this.allocReg();
+        this.emitOp2('ADD', `R${tmp}`, `R${a.reg}`, this.scalarConstSrc(0.5));
+        this.emit(`FLR R${dst}, R${tmp};`);
+        this.releaseReg(tmp);
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      }
       case 'fract':
         this.emit(`FRC R${dst}, R${a.reg};`);
         cleanup();
         return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      case 'dpdx':
+      case 'dpdxCoarse':
+      case 'dpdxFine': {
+        if (this.stage !== 'fragment') throw new Error(`${name} is only supported in fragment stage`);
+        this.emit(`DDX R${dst}, R${a.reg};`);
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      }
+      case 'dpdy':
+      case 'dpdyCoarse':
+      case 'dpdyFine': {
+        if (this.stage !== 'fragment') throw new Error(`${name} is only supported in fragment stage`);
+        this.emit(`DDY R${dst}, R${a.reg};`);
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      }
+      case 'fwidth':
+      case 'fwidthCoarse':
+      case 'fwidthFine': {
+        if (this.stage !== 'fragment') throw new Error(`${name} is only supported in fragment stage`);
+        const dx = this.allocReg();
+        const dy = this.allocReg();
+        this.emit(`DDX R${dx}, R${a.reg};`);
+        this.emit(`DDY R${dy}, R${a.reg};`);
+        this.emit(`ADD R${dst}, |R${dx}|, |R${dy}|;`);
+        this.releaseReg(dy);
+        this.releaseReg(dx);
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: aType }, temp: true };
+      }
+      case 'any': {
+        if (aN <= 1) {
+          this.emit(`MOV R${dst}, R${a.reg}.xxxx;`);
+        } else {
+          this.emit(`MAX R${dst}.x, R${a.reg}.x, R${a.reg}.y;`);
+          if (aN >= 3) this.emit(`MAX R${dst}.x, R${dst}.x, R${a.reg}.z;`);
+          if (aN >= 4) this.emit(`MAX R${dst}.x, R${dst}.x, R${a.reg}.w;`);
+          this.emit(`MOV R${dst}, R${dst}.xxxx;`);
+        }
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: { kind: 'scalar', scalar: 'bool' } }, temp: true };
+      }
+      case 'all': {
+        if (aN <= 1) {
+          this.emit(`MOV R${dst}, R${a.reg}.xxxx;`);
+        } else {
+          this.emit(`MIN R${dst}.x, R${a.reg}.x, R${a.reg}.y;`);
+          if (aN >= 3) this.emit(`MIN R${dst}.x, R${dst}.x, R${a.reg}.z;`);
+          if (aN >= 4) this.emit(`MIN R${dst}.x, R${dst}.x, R${a.reg}.w;`);
+          this.emit(`MOV R${dst}, R${dst}.xxxx;`);
+        }
+        cleanup();
+        return { val: { kind: 'reg', reg: dst, type: { kind: 'scalar', scalar: 'bool' } }, temp: true };
+      }
       case 'saturate': {
         const z = this.scalarConstSrc(0.0);
         const o = this.scalarConstSrc(1.0);
@@ -1527,6 +1754,16 @@ class Nv40Emitter {
       for (const f of st.fields) fields.set(f.name, this.zeroVal(f.type));
       return { kind: 'struct', structName: st.name, fields };
     }
+    if (t.kind === 'mat') {
+      const z = this.scalarConstRef(0);
+      const cols: number[] = [];
+      for (let c = 0; c < t.cols; c++) {
+        const r = this.allocReg();
+        this.emit(`MOV R${r}, ${z.token}.${broadcastSwizzle(z.comp)};`);
+        cols.push(r);
+      }
+      return { kind: 'mat', cols, colsCount: t.cols, rowsCount: t.rows };
+    }
     const r = this.allocReg();
     const z = this.scalarConstRef(0);
     this.emit(`MOV R${r}, ${z.token}.${broadcastSwizzle(z.comp)};`);
@@ -1534,13 +1771,10 @@ class Nv40Emitter {
   }
 
   private compileStmt(stmt: Stmt) {
-    if (stmt.kind === 'var' && stmt.mutable && stmt.init) {
-      // Mutable var must own a writable register, never an immutable kconst/const
-    }
     switch (stmt.kind) {
       case 'block':
         this.pushScope();
-        for (const s of stmt.stmts) this.compileStmt(s);
+        this.compileStmtList(stmt.stmts, false);
         this.popScope();
         return;
 
@@ -1597,15 +1831,63 @@ class Nv40Emitter {
         if (condRes.temp) this.releaseVal(condRes.val);
         this.emit('IF GT.x;');
         this.pushScope();
-        for (const s of stmt.thenBody) this.compileStmt(s);
+        this.compileStmtList(stmt.thenBody, false);
         this.popScope();
         if (stmt.elseBody && stmt.elseBody.length > 0) {
           this.emit('ELSE;');
           this.pushScope();
-          for (const s of stmt.elseBody) this.compileStmt(s);
+          this.compileStmtList(stmt.elseBody, false);
           this.popScope();
         }
         this.emit('ENDIF;');
+        return;
+      }
+
+      case 'switch': {
+        if (this.stage !== 'fragment') {
+          throw new Error('switch is currently supported in FP2.0 fragment stage');
+        }
+        // Lower switch(expr) { case a, b: ... default: ... } -> if / else if / else
+        const swVarName = `__sw_${this.switchCounter++}`;
+        const swIdent: Expr = { kind: 'ident', name: swVarName };
+        const nonDefaults = stmt.cases.filter((c) => c.selectors !== null && c.selectors.length > 0);
+        const defaultCase = stmt.cases.find((c) => c.selectors === null);
+
+        // Strip trailing/top-level break statements in case body (including inside braces)
+        const stripSwitchBreak = (body: Stmt[]): Stmt[] => {
+          const out: Stmt[] = [];
+          for (const s of body) {
+            if (s.kind === 'break') break;
+            if (s.kind === 'block') {
+              out.push({ kind: 'block', stmts: stripSwitchBreak(s.stmts) });
+            } else {
+              out.push(s);
+            }
+          }
+          return out;
+        };
+
+        let chain: Stmt[] | null = defaultCase ? stripSwitchBreak(defaultCase.body) : null;
+        for (let i = nonDefaults.length - 1; i >= 0; i--) {
+          const c = nonDefaults[i]!;
+          let cond: Expr = { kind: 'binary', op: '==', left: swIdent, right: c.selectors![0]! };
+          for (let k = 1; k < c.selectors!.length; k++) {
+            cond = {
+              kind: 'binary',
+              op: '||',
+              left: cond,
+              right: { kind: 'binary', op: '==', left: swIdent, right: c.selectors![k]! },
+            };
+          }
+          chain = [{ kind: 'if', cond, thenBody: stripSwitchBreak(c.body), elseBody: chain }];
+        }
+
+        this.pushScope();
+        this.compileStmt({ kind: 'var', name: swVarName, mutable: false, type: null, init: stmt.expr });
+        if (chain) {
+          this.compileStmtList(chain, false);
+        }
+        this.popScope();
         return;
       }
 
@@ -1636,6 +1918,9 @@ class Nv40Emitter {
           ? Math.min(staticCount, this.maxLoopSteps)
           : Math.min(200, this.maxLoopSteps);
 
+        const hasCont = stmt.body.some((x) => this.stmtContainsContinue(x));
+        const contFlagReg = hasCont ? this.allocReg() : null;
+
         const loopToken = this.loopConstToken(cap);
         this.emit(`LOOP ${loopToken};`);
 
@@ -1662,12 +1947,92 @@ class Nv40Emitter {
           if (cRes.temp) this.releaseVal(cRes.val);
         }
 
+        if (contFlagReg !== null) {
+          this.emit(`MOV R${contFlagReg}, ${this.scalarConstSrc(0.0)};`);
+        }
+
+        this.loopDepth++;
+        this.continueStack.push(contFlagReg);
         this.pushScope();
         this.compileStmtList(stmt.body, true);
         this.popScope();
+        this.continueStack.pop();
+        this.loopDepth--;
 
+        // For-loop step executes even when continue was triggered in the body
         if (stmt.step) this.compileStmt(stmt.step);
         this.emit('ENDLOOP;');
+
+        if (contFlagReg !== null) this.releaseReg(contFlagReg);
+
+        // If an early return broke out of this loop while nested inside an outer loop, propagate BRK
+        if (
+          this.loopDepth > 0 &&
+          this.returnTarget?.structured &&
+          this.returnTarget.flagReg !== undefined &&
+          stmt.body.some((x) => this.stmtContainsReturn(x))
+        ) {
+          this.emitOp2('ADDC', 'RC.x', `R${this.returnTarget.flagReg}.x`, `-${this.scalarConstSrc(0.5)}`);
+          this.emit('IF GT.x;');
+          this.emit('BRK (TR);');
+          this.emit('ENDIF;');
+        }
+
+        this.popScope();
+        return;
+      }
+
+      case 'while': {
+        if (this.stage !== 'fragment') {
+          throw new Error('while loops are currently supported in FP2.0 fragment stage');
+        }
+        this.hasLoops = true;
+        this.pushScope();
+
+        const cap = Math.min(255, this.maxLoopSteps);
+        const hasCont = stmt.body.some((x) => this.stmtContainsContinue(x));
+        const contFlagReg = hasCont ? this.allocReg() : null;
+
+        const loopToken = this.loopConstToken(cap);
+        this.emit(`LOOP ${loopToken};`);
+
+        // Evaluate while condition; exit when false (<= 0.5) using ADDC (never SUBC!)
+        const cRes = this.compileExpr(stmt.cond);
+        const cm = this.materializeToReg(cRes.val);
+        this.emitOp2('ADDC', 'RC.x', `R${cm.reg}.x`, `-${this.scalarConstSrc(0.5)}`);
+        this.emit('IF LE.x;');
+        this.emit('BRK (TR);');
+        this.emit('ENDIF;');
+        if (cm.owned) this.releaseReg(cm.reg);
+        if (cRes.temp) this.releaseVal(cRes.val);
+
+        if (contFlagReg !== null) {
+          this.emit(`MOV R${contFlagReg}, ${this.scalarConstSrc(0.0)};`);
+        }
+
+        this.loopDepth++;
+        this.continueStack.push(contFlagReg);
+        this.pushScope();
+        this.compileStmtList(stmt.body, true);
+        this.popScope();
+        this.continueStack.pop();
+        this.loopDepth--;
+
+        this.emit('ENDLOOP;');
+        if (contFlagReg !== null) this.releaseReg(contFlagReg);
+
+        if (
+          this.loopDepth > 0 &&
+          this.returnTarget?.structured &&
+          this.returnTarget.flagReg !== undefined &&
+          stmt.body.some((x) => this.stmtContainsReturn(x))
+        ) {
+          this.emitOp2('ADDC', 'RC.x', `R${this.returnTarget.flagReg}.x`, `-${this.scalarConstSrc(0.5)}`);
+          this.emit('IF GT.x;');
+          this.emit('BRK (TR);');
+          this.emit('ENDIF;');
+        }
+
         this.popScope();
         return;
       }
@@ -1676,11 +2041,34 @@ class Nv40Emitter {
         this.emit('BRK (TR);');
         return;
 
+      case 'continue': {
+        const contFlagReg = this.continueStack.length > 0 ? this.continueStack[this.continueStack.length - 1] : null;
+        if (contFlagReg === null || contFlagReg === undefined) {
+          throw new Error('continue statement outside of a loop');
+        }
+        this.emit(`MOV R${contFlagReg}, ${this.scalarConstSrc(1.0)};`);
+        return;
+      }
+
       case 'discard':
         this.emit('KIL TR;');
         return;
 
       case 'return': {
+        if (this.returnTarget?.structured) {
+          if (stmt.value && this.returnTarget.val) {
+            const res = this.compileExpr(stmt.value);
+            this.copyInto(this.returnTarget.val, res.val);
+            if (res.temp) this.releaseVal(res.val);
+          }
+          if (this.returnTarget.flagReg !== undefined) {
+            this.emit(`MOV R${this.returnTarget.flagReg}, ${this.scalarConstSrc(1.0)};`);
+          }
+          if (this.loopDepth > 0) {
+            this.emit('BRK (TR);');
+          }
+          return;
+        }
         if (this.returnTarget) {
           this.returnTarget.hasReturn = true;
           if (stmt.value) {
@@ -1703,9 +2091,6 @@ class Nv40Emitter {
         if (res.temp) this.releaseVal(res.val);
         return;
       }
-
-      case 'continue':
-        throw new Error('continue is not yet supported in NV40 loops');
     }
   }
 
@@ -1769,6 +2154,12 @@ class Nv40Emitter {
       for (const [k, df] of dst.fields) {
         const sf = src.fields.get(k);
         if (sf) this.copyInto(df, sf);
+      }
+      return;
+    }
+    if (dst.kind === 'mat' && src.kind === 'mat') {
+      for (let c = 0; c < dst.colsCount; c++) {
+        this.emit(`MOV R${dst.cols[c]!}, R${src.cols[c]!};`);
       }
       return;
     }
@@ -1879,13 +2270,32 @@ class Nv40Emitter {
     if (!entry) throw new Error(`No @${this.stage} entry point found in WGSL module`);
 
     this.bindEntryParams(entry);
-    this.compileStmtList(entry.body, true);
+    if (this.stage === 'fragment' && this.bodyHasEarlyReturn(entry.body)) {
+      const retFlagReg = this.allocReg();
+      this.emit(`MOV R${retFlagReg}, ${this.scalarConstSrc(0.0)};`);
+      const retVal = entry.returnType.kind !== 'void' ? this.zeroVal(entry.returnType) : null;
+      this.returnTarget = { val: retVal, hasReturn: false, flagReg: retFlagReg, structured: true };
+      this.compileStmtList(entry.body, true);
+      this.returnTarget = null;
+      this.releaseReg(retFlagReg);
+      if (retVal) {
+        this.emitStageOutputs(retVal);
+        this.releaseVal(retVal);
+      }
+    } else {
+      this.compileStmtList(entry.body, true);
+    }
 
     // Resolve symbolic constant pool indices __K{i}__ -> c[uniformSlots + i]
     const constBase = this.nextUniformSlot;
-    const resolvedBody = this.lines.map((line) =>
+    let resolvedBody = this.lines.map((line) =>
       line.replace(/__K(\d+)__/g, (_, idx) => `c[${constBase + Number(idx)}]`),
     );
+
+    // Run NV40 peephole optimizer (copy propagation, scalar broadcast elim, write coalescing, MAD fusion, DSE)
+    if (this.enablePeephole) {
+      resolvedBody = optimizeNv40Instructions(resolvedBody, this.stage);
+    }
 
     const header: string[] = [];
     header.push(this.stage === 'vertex' ? '!!VP2.0' : '!!FP2.0');
@@ -1933,6 +2343,6 @@ export function compileWgslToNv40(
   stage: 'vertex' | 'fragment',
   options?: Nv40CompileOptions,
 ): Nv40CompileResult {
-  const emitter = new Nv40Emitter(mod, stage, options?.maxLoopSteps ?? 128);
+  const emitter = new Nv40Emitter(mod, stage, options?.maxLoopSteps ?? 128, options?.peephole ?? true);
   return emitter.compile(options?.entryPoint);
 }

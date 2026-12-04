@@ -1,5 +1,5 @@
 /**
- * Catalog of 11 Official TypeGPU Examples Ported to pocket-typegpu (Phase 1 PS3 Showcase).
+ * Catalog of 15 Official TypeGPU Examples Ported to pocket-typegpu (M2.1 PS3 Showcase).
  *
  * Every example points to a real `'use gpu'` TypeScript shader module (`examples/shaders/*.tgpu.ts`)
  * transpiled at build time: TS ('use gpu') -> WGSL -> RSX NV40 (.vpo/.fpo) & Cell 6xSPU C99 ELF.
@@ -230,6 +230,70 @@ export const EXAMPLE_CATALOG: ExampleCatalogEntry[] = [
       hasVertex: true, hasFragment: true, hasCompute: false,
       hasLoopsInFragment: true, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
       estimatedFragmentOps: 900, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'perlin',
+    title: 'Perlin Noise Field',
+    officialPath: 'rendering/perlin-noise',
+    category: 'rendering',
+    description: 'tgpu.unroll 3-octave animated Perlin FBM + exponential/tanh sharpening & contours',
+    pipelineLabel: 'RSX NV40 UNROLL FBM',
+    defaultScale: '720p',
+    renderPipelines: [{ id: 'perlin', shaderFile: 'examples/shaders/perlin-noise.tgpu.ts' }],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 240, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'gradient-tiles',
+    title: 'Gradient Tiles',
+    officialPath: 'simple/gradient-tiles',
+    category: 'simple',
+    description: 'Quantized std.floor tiling, switch palettes & hardware fwidth anti-aliased grout',
+    pipelineLabel: 'RSX NV40 SWITCH+AA',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'gradient_tiles', shaderFile: 'examples/shaders/gradient-tiles.tgpu.ts' }],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 48, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'oklab',
+    title: 'Oklab vs sRGB Color',
+    officialPath: 'simple/oklab',
+    category: 'simple',
+    description: '@typegpu/color Oklab vs sRGB split-screen gradient + live (L,C) hue gamut slice',
+    pipelineLabel: 'RSX NV40 @TYPEGPU/COLOR',
+    defaultScale: '1080p',
+    renderPipelines: [{ id: 'oklab', shaderFile: 'examples/shaders/oklab.tgpu.ts' }],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: false, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 180, usesStorageBuffers: false, usesTextures: false,
+    },
+  },
+  {
+    id: 'disco',
+    title: 'Disco Kaleidoscope',
+    officialPath: 'rendering/disco',
+    category: 'rendering',
+    description: 'Multi-pattern neon fractal blooms, switch HW LOOP & hardware DDX/DDY fwidth tiles',
+    pipelineLabel: 'RSX NV40 DDX/DDY AA',
+    defaultScale: '720p',
+    renderPipelines: [{ id: 'disco', shaderFile: 'examples/shaders/disco.tgpu.ts' }],
+    computeKernels: [],
+    features: {
+      hasVertex: true, hasFragment: true, hasCompute: false,
+      hasLoopsInFragment: true, hasBranchingInFragment: true, hasTranscendentalsInFragment: true,
+      estimatedFragmentOps: 320, usesStorageBuffers: false, usesTextures: false,
     },
   },
 ];

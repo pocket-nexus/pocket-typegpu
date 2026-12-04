@@ -77,6 +77,8 @@ export type Stmt =
   | { kind: 'inc'; target: Expr; delta: 1 | -1 }
   | { kind: 'if'; cond: Expr; thenBody: Stmt[]; elseBody: Stmt[] | null }
   | { kind: 'for'; init: Stmt | null; cond: Expr | null; step: Stmt | null; body: Stmt[] }
+  | { kind: 'while'; cond: Expr; body: Stmt[] }
+  | { kind: 'switch'; expr: Expr; cases: { selectors: Expr[] | null; body: Stmt[] }[] }
   | { kind: 'break' }
   | { kind: 'continue' }
   | { kind: 'discard' }

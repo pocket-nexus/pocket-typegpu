@@ -3,13 +3,9 @@
 #const c[0] = 0.5 0.0 0.0 0.0
 #const c[1] = 0.769 0.392 1.0 1.0
 #const c[2] = 0.114 0.447 0.941 1.0
-MOV R0, f[TEX0].xxxx;
 MOV R1, f[TEX0].yyyy;
-ADD R2, R0.xxxx, R1.xxxx;
-MUL R0, R2.xxxx, c[0].xxxx;
-MOV R1, R0;
-MOV R0, c[1].xyzw;
+ADD R2, f[TEX0].xxxx, R1.xxxx;
+MUL R1, R2.xxxx, c[0].xxxx;
 MOV R2, c[2].xyzw;
-LRP R3.xyzw, R1.xxxx, R2, R0;
-MOV o[COLR], R3;
+LRP o[COLR], R1.xxxx, R2, c[1].xyzw;
 END

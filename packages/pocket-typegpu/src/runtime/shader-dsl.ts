@@ -46,7 +46,36 @@ export const tgpu = {
   texture2d: (): any => ({}),
   sampler: (): any => ({}),
   slot: <T>(def: T): { $: T } => ({ $: def }),
+  accessor: <T>(_schema: any, def?: T): { $: T } => ({ $: def as T }),
+  fn: (_args: any[], _ret?: any) => (fn: any) => fn,
+  unroll: (count: number, fn: (i: number) => void): void => {
+    for (let i = 0; i < count; i++) fn(i);
+  },
   vertexFn: (_spec: any) => (fn: any) => fn,
   fragmentFn: (_spec: any) => (fn: any) => fn,
   computeFn: (_spec: any) => (fn: any) => fn,
+};
+
+/** Built-in @typegpu/color compile-time stubs (resolved to WGSL by tgsl-transpiler) */
+export const color = {
+  oklabToRgb: (lab: d.v3f): d.v3f => lab,
+  rgbToOklab: (rgb: d.v3f): d.v3f => rgb,
+  oklabToLinearRgb: (lab: d.v3f): d.v3f => lab,
+  linearRgbToOklab: (rgb: d.v3f): d.v3f => rgb,
+  linearToSrgb: (rgb: d.v3f): d.v3f => rgb,
+  srgbToLinear: (rgb: d.v3f): d.v3f => rgb,
+};
+
+/** Built-in @typegpu/sdf compile-time stubs (resolved to WGSL by tgsl-transpiler) */
+export const sdf = {
+  sdCircle: (_p: d.v2f, _r: number): number => 0,
+  sdDisk: (_p: d.v2f, _r: number): number => 0,
+  sdBox2d: (_p: d.v2f, _b: d.v2f): number => 0,
+  sdRoundedBox2d: (_p: d.v2f, _b: d.v2f, _r: number): number => 0,
+  sdBox3d: (_p: d.v3f, _b: d.v3f): number => 0,
+  sdRoundedBox3d: (_p: d.v3f, _b: d.v3f, _r: number): number => 0,
+  sdBoxFrame3d: (_p: d.v3f, _b: d.v3f, _e: number): number => 0,
+  sdSphere: (_p: d.v3f, _r: number): number => 0,
+  sdPlane: (_p: d.v3f, _n: d.v3f, _h: number): number => 0,
+  sdTorus: (_p: d.v3f, _majorR: number, _minorR: number): number => 0,
 };

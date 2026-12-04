@@ -94,5 +94,37 @@
   {
     "key": "shaders/phong.fpo",
     "file": "../generated/shaders/phong.fpo"
+  },
+  {
+    "key": "shaders/perlin.vpo",
+    "file": "../generated/shaders/perlin.vpo"
+  },
+  {
+    "key": "shaders/perlin.fpo",
+    "file": "../generated/shaders/perlin.fpo"
+  },
+  {
+    "key": "shaders/gradient_tiles.vpo",
+    "file": "../generated/shaders/gradient_tiles.vpo"
+  },
+  {
+    "key": "shaders/gradient_tiles.fpo",
+    "file": "../generated/shaders/gradient_tiles.fpo"
+  },
+  {
+    "key": "shaders/oklab.vpo",
+    "file": "../generated/shaders/oklab.vpo"
+  },
+  {
+    "key": "shaders/oklab.fpo",
+    "file": "../generated/shaders/oklab.fpo"
+  },
+  {
+    "key": "shaders/disco.vpo",
+    "file": "../generated/shaders/disco.vpo"
+  },
+  {
+    "key": "shaders/disco.fpo",
+    "file": "../generated/shaders/disco.fpo"
   }
 ]
